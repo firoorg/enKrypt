@@ -23,7 +23,6 @@ import { intersectSets } from '@action/utils/set-utils';
 import { createTempFromSparkTx } from '@/libs/spark-handler/createTempFromSparkTx';
 import { getActivePendingSpentTags } from '@/libs/utils/updateAndSync/markCoinsAsPendingSpent';
 import BigNumber from 'bignumber.js';
-import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
 import {
   selectSpendCoins,
   SpendCoin,
@@ -50,6 +49,8 @@ export type BuildSparkSpendRequest = {
   amount: string;
   isMax: boolean;
   isSparkTransaction: boolean;
+  /** Wallet seed, read by the page (see sendFromSparkAddress). */
+  seed: Uint8Array;
 };
 
 /** Messages the spend worker sends back. */
@@ -853,15 +854,22 @@ const createSparkSpendWithFeeRetry = async (
 /** Builds the spend. Runs inside the spend worker; see sendFromSparkAddress. */
 export async function buildSparkSpend(
   Module: WasmModule,
-  { networkInfo, to, amount, isMax, isSparkTransaction }: BuildSparkSpendRequest,
+  {
+    networkInfo,
+    to,
+    amount,
+    isMax,
+    isSparkTransaction,
+    seed: seedBytes,
+  }: BuildSparkSpendRequest,
   onProgress: (progress: SparkSpendProgress) => void,
 ): Promise<SendFromSparkAddressResult> {
   const requestedAmount = getRequestedAmount(amount);
-  // One send can run several builds back to back (fee retries, the max-send
-  // probe), each up to an hour with many coins. The stored secret is cleared
-  // whenever the background restarts, so read it once here: a later build
-  // must not fail on a secret that expired while an earlier one was proving.
-  const seed = await new BaseFiroWallet().getSecret();
+  // The page reads the seed once per send and passes it in: a worker cannot
+  // reach the secret storage. Every build of this send (fee retries, the
+  // max-send probe) reuses it, so a secret cleared while an earlier build was
+  // proving cannot fail a later one.
+  const seed = Buffer.from(seedBytes);
   const baseParams = {
     Module,
     seed,

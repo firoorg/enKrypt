@@ -15,6 +15,7 @@ import {
 import { getSetsFromDb } from '@/libs/utils/updateAndSync/getSetsFromDb';
 import { removeDuplicates } from '@/libs/spark-handler/owned-coins';
 import { keepSpentFlags } from '@/libs/utils/updateAndSync/keepSpentFlags';
+import { FiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/errors';
 
 const db = new IndexedDBHelper();
 
@@ -91,21 +92,27 @@ async function fetchAllCoinInfos(
   }
 }
 
-addEventListener('message', async () => {
-  try {
-    await synchronizeCoins();
-  } catch (error) {
-    console.error('sparkCoinInfoWorker failed:', error);
-    postMessage({
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-});
+addEventListener(
+  'message',
+  async (event: MessageEvent<{ seed?: Uint8Array }>) => {
+    try {
+      // The page passes the seed in: a worker cannot reach the secret storage.
+      const seed = event.data?.seed;
+      if (!seed?.length) throw new FiroSecretsRequiredError();
+      await synchronizeCoins(Buffer.from(seed));
+    } catch (error) {
+      console.error('sparkCoinInfoWorker failed:', error);
+      postMessage({
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  },
+);
 
-async function synchronizeCoins() {
+async function synchronizeCoins(seed: Buffer) {
   const Module = await wasmWorkerInstance.getInstance();
 
-  const spendKeyObj = await getSpendKeyObj(Module);
+  const spendKeyObj = await getSpendKeyObj(Module, seed);
 
   if (!spendKeyObj || spendKeyObj === 0) {
     throw new Error('Failed to create spendKeyObj');

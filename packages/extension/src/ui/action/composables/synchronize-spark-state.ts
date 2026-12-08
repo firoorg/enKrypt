@@ -11,6 +11,7 @@ import {
   ensureFiroSecrets,
   handleFiroSecretsError,
 } from '@action/utils/firo-secrets-guard';
+import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
 
 let worker: Worker | null = null;
 
@@ -58,6 +59,19 @@ export const useSynchronizeSparkState = (
       return;
     }
 
+    // A worker cannot reach the secret storage, so pass the seed in.
+    let seed: Uint8Array;
+    try {
+      seed = new Uint8Array(await new BaseFiroWallet().getSecret());
+    } catch (secretError) {
+      if (!handleFiroSecretsError(secretError)) {
+        console.error('Spark coin sync could not read the seed:', secretError);
+      }
+      isCoinFetchPending.value = false;
+      isTagFetchPending.value = false;
+      return;
+    }
+
     worker = new Worker(
       new URL('../workers/sparkCoinInfoWorker.ts', import.meta.url),
       { type: 'module' },
@@ -85,7 +99,7 @@ export const useSynchronizeSparkState = (
       cleanupAndMaybeRestart();
     };
 
-    worker.postMessage('');
+    worker.postMessage({ seed });
   };
 
   const synchronize = async () => {
