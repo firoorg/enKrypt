@@ -183,7 +183,6 @@ const anonymizeFunds = async () => {
         },
       ],
     }).toHex();
-    console.log('Raw Mint Transaction:', rawTx);
 
     const fromAddress = props.accountInfo.selectedAccount?.address ?? '';
 

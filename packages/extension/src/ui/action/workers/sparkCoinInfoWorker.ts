@@ -82,8 +82,6 @@ async function fetchAllCoinInfos(
       new Set([...savedMyCoins, ...keepSpentFlags(savedMyCoins, myCoins)]),
     );
 
-    console.log('===>>>Deduped Spark Coins:', dedupedMyCoinsSet);
-
     await db.saveData(DB_DATA_KEYS.myCoins, Array.from(dedupedMyCoinsSet));
 
     return Array.from(new Set([...savedMyCoins, ...myCoins]));

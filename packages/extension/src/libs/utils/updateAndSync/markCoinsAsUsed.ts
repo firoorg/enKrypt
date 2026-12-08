@@ -32,7 +32,6 @@ export const markCoinsAsUsed = async (
   }
 
   const txHashesMap = new Map(usedCoinsTags.txHashes || []);
-  console.log('>>>>txHashesMap', txHashesMap);
   const updatedCoins: SyncedSparkCoin[] = myCoins.map(coin => {
     if (!coinsTagsSet.has(coin.tag)) return coin;
     return {

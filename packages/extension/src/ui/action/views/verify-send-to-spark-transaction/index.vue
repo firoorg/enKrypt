@@ -275,7 +275,6 @@ const sendAction = async () => {
         },
       ],
     }).toHex();
-    console.log('Raw Mint Transaction:', rawTx);
 
     const txActivity: Activity = {
       from: network.value.displayAddress(txData.fromAddress),
