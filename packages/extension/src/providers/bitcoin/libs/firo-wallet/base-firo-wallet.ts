@@ -157,8 +157,8 @@ export class BaseFiroWallet {
       });
 
       if (address !== derivedAddress) {
-        console.error(
-          `🚨 Derived address mismatch! Expected: ${address}, Got: ${derivedAddress}`,
+        throw new Error(
+          `Firo key derivation mismatch for address ${address}: derived ${derivedAddress}`,
         );
       }
 
