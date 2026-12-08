@@ -70,6 +70,7 @@ import Loader from '@action/icons/common/loader.vue';
 import { NetworkNames } from '@enkryptcom/types/dist';
 import { wasmInstance } from '@/libs/utils/wasm-loader';
 import FiroAPI from '@/providers/bitcoin/libs/api-firo';
+import { getMintScript } from '@/libs/spark-handler/getMintScript';
 import { getMintTxData } from '@/libs/spark-handler/getMintTxData';
 import { getTotalMintedAmount } from '@/libs/spark-handler/getTotalMintedAmount';
 import { createTempTx } from '@/libs/spark-handler/createTempTx';
@@ -171,6 +172,7 @@ const anonymizeFunds = async () => {
         txHashLength: Buffer.from(txid, 'hex').length,
       })),
     });
+    const mintScript = getMintScript(mintTxData);
 
     const rawTx = buildSignedP2pkhTx({
       network: props.network.networkInfo,
@@ -178,7 +180,7 @@ const anonymizeFunds = async () => {
       addressKeyPairs,
       outputs: [
         {
-          script: Buffer.from(mintTxData?.[0]?.scriptPubKey ?? '', 'hex'),
+          script: mintScript,
           value: Number(mintAmountBn.toString()),
         },
       ],
