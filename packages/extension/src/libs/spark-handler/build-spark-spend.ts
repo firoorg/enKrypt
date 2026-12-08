@@ -291,6 +291,9 @@ async function createSparkSpend({
   try {
     onProgress({ stage: 'coins' });
     spendKeyObj = await getSpendKeyObj(Module, seed);
+    if (!spendKeyObj) {
+      throw new Error('Failed to derive Spark spend key');
+    }
 
     const ownedCoins = ((await db.readData('myCoins')) ||
       []) as OwnedCoinData[];
@@ -320,6 +323,9 @@ async function createSparkSpend({
 
     incomingViewKeyObj = keyObjects.incomingViewKeyObj;
     fullViewKeyObj = keyObjects.fullViewKeyObj;
+    if (!incomingViewKeyObj || !fullViewKeyObj) {
+      throw new Error('Failed to derive Spark view keys');
+    }
 
     senderAddressObj = Module.ccall(
       'js_getAddress',
@@ -327,6 +333,9 @@ async function createSparkSpend({
       ['number', 'number'],
       [incomingViewKeyObj, diversifier],
     );
+    if (!senderAddressObj) {
+      throw new Error('Failed to derive Spark sender address');
+    }
 
     if (isSparkTransaction) {
       recipientAddressObj = Module.ccall(
