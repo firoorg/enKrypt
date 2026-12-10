@@ -38,7 +38,10 @@ export async function sendFromSparkAddress(
   // Read here, not in the worker: a worker cannot reach the secret storage.
   // Throws FiroSecretsRequiredError when locked, so the page can ask for the
   // password before any work starts.
-  const seed = new Uint8Array(await new BaseFiroWallet().getSecret());
+  const wallet = new BaseFiroWallet();
+  const seed = new Uint8Array(await wallet.getSecret());
+  signal?.throwIfAborted();
+  const lockTime = await wallet.getTipHeight();
   signal?.throwIfAborted();
 
   const worker = new Worker(
@@ -83,6 +86,7 @@ export async function sendFromSparkAddress(
       isMax,
       isSparkTransaction,
       seed,
+      lockTime,
     };
     worker.postMessage(request);
   });

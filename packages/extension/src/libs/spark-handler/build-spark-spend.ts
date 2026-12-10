@@ -15,7 +15,6 @@ import {
   numberToReversedHex,
 } from '@/libs/spark-handler/utils';
 import {
-  LOCK_TIME,
   SPARK_SPEND_VERSION,
   SPARK_TX_TYPE,
 } from '@/libs/spark-handler/constants';
@@ -51,6 +50,8 @@ export type BuildSparkSpendRequest = {
   isSparkTransaction: boolean;
   /** Wallet seed, read by the page (see sendFromSparkAddress). */
   seed: Uint8Array;
+  /** Chain tip height, set as nLockTime (see sendFromSparkAddress). */
+  lockTime: number;
 };
 
 /** Messages the spend worker sends back. */
@@ -93,6 +94,7 @@ const buildFinalSparkSpendTransaction = ({
   serializedSpendHex,
   serializedSpendSize,
   sparkTxType,
+  lockTime,
 }: {
   networkInfo: bitcoin.Network;
   scripts: Uint8Array[];
@@ -102,10 +104,11 @@ const buildFinalSparkSpendTransaction = ({
   serializedSpendHex: string;
   serializedSpendSize: number;
   sparkTxType: number;
+  lockTime: number;
 }) => {
   const tx = new bitcoin.Transaction();
   tx.version = 3 | (sparkTxType << 16);
-  tx.locktime = LOCK_TIME;
+  tx.locktime = lockTime;
   tx.addInput(
     Buffer.alloc(32, 0),
     4294967295,
@@ -136,6 +139,7 @@ type CreateSparkSpendParams = {
   Module: WasmModule;
   /** Wallet seed, read once per send (see buildSparkSpend). */
   seed: Buffer;
+  lockTime: number;
   networkInfo: bitcoin.Network;
   to: string;
   isSparkTransaction: boolean;
@@ -173,6 +177,7 @@ const saveSpendStats = async (
 async function createSparkSpend({
   Module,
   seed,
+  lockTime,
   networkInfo,
   to,
   isSparkTransaction,
@@ -656,6 +661,7 @@ async function createSparkSpend({
       amountSat: requestedAmount,
       sparkTxType,
       isSparkTransaction,
+      lockTime,
     });
 
     //tempTx// tx.signInput(0, spendKeyObj);  // ? how to sign? Is I need to sign wit all utxo keypairs? // ? how to add subtractFeeFromAmount? // ? what is spend transaction type? // https://github.com/firoorg/sparkmobile/blob/main/include/spark.h#L22
@@ -812,6 +818,7 @@ async function createSparkSpend({
       serializedSpendHex: hex,
       serializedSpendSize,
       sparkTxType,
+      lockTime,
     });
     if (!isSparkTransaction) {
       await saveSpendStats(db, {
@@ -861,6 +868,7 @@ export async function buildSparkSpend(
     isMax,
     isSparkTransaction,
     seed: seedBytes,
+    lockTime,
   }: BuildSparkSpendRequest,
   onProgress: (progress: SparkSpendProgress) => void,
 ): Promise<SendFromSparkAddressResult> {
@@ -873,6 +881,7 @@ export async function buildSparkSpend(
   const baseParams = {
     Module,
     seed,
+    lockTime,
     networkInfo,
     to,
     isSparkTransaction,

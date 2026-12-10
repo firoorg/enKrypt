@@ -1,5 +1,4 @@
 import * as bitcoin from 'bitcoinjs-lib';
-import { LOCK_TIME } from '@/libs/spark-handler/constants';
 import { isSparkAddress } from '@/providers/bitcoin/libs/utils';
 
 interface CreateTempFromSparkTxArgs {
@@ -7,6 +6,7 @@ interface CreateTempFromSparkTxArgs {
   to: string;
   amountSat: number;
   sparkTxType: number;
+  lockTime: number;
   /** Pass when already known, to skip the wasm address check. */
   isSparkTransaction?: boolean;
 }
@@ -21,13 +21,14 @@ export const createTempFromSparkTx = async ({
   amountSat,
   to,
   sparkTxType,
+  lockTime,
   isSparkTransaction: knownIsSparkTransaction,
 }: CreateTempFromSparkTxArgs): Promise<CreateTempFromSparkTxResult> => {
   const isSparkTransaction =
     knownIsSparkTransaction ?? (await isSparkAddress(to));
   const tempTx = new bitcoin.Transaction();
   tempTx.version = 3 | (sparkTxType << 16);
-  tempTx.locktime = LOCK_TIME;
+  tempTx.locktime = lockTime;
   tempTx.addInput(
     Buffer.alloc(32, 0),
     4294967295,

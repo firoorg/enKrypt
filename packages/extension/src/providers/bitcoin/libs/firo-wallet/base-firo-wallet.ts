@@ -442,6 +442,10 @@ export class BaseFiroWallet {
     return firoElectrum.getAllSparkAnonymitySetMeta();
   }
 
+  async getTipHeight(): Promise<number> {
+    return firoElectrum.getTipHeight();
+  }
+
   async broadcastTransaction(hex: string): Promise<string> {
     return firoElectrum.broadcast(hex);
   }

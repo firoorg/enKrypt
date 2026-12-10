@@ -271,6 +271,18 @@ export default class FiroElectrum {
     return bitcoin.address.toOutputScript(address, networkInfo).toString('hex');
   }
 
+  async getTipHeight(): Promise<number> {
+    const header = await this.mainClient?.request(
+      'blockchain.headers.subscribe',
+      [],
+    );
+    const height = Number(header?.height);
+    if (!Number.isInteger(height) || height <= 0) {
+      throw new Error('Could not read the current block height.');
+    }
+    return height;
+  }
+
   async getUnspentTransactionsByAddress(
     address: string,
   ): Promise<Omit<UnspentTxOutputModel, 'raw'>[]> {
