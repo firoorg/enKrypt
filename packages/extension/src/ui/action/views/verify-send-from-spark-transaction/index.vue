@@ -379,7 +379,7 @@ const sendAction = async () => {
     await sparkSendLock.run(async () => {
       const { hex: rawTx, selectedTags } = built;
 
-      console.log('rawTx in vue', rawTx?.slice(0, 14));
+      console.debug('rawTx in vue', rawTx?.slice(0, 14));
 
       let txid: string;
       try {

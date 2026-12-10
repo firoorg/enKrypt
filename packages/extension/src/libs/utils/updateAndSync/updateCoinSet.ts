@@ -66,9 +66,9 @@ const fetchNewCoinsForSet = async (
 ): Promise<{ coins: string[][]; isFullReplacement: boolean }> => {
   const localCoinsCount = localSet?.coins?.length ?? 0;
 
-  console.log('===>>>localCoinsCount', localCoinsCount);
+  console.debug('===>>>localCoinsCount', localCoinsCount);
 
-  console.log('===>>>Meta for set', meta, localCoinsCount);
+  console.debug('===>>>Meta for set', meta, localCoinsCount);
 
   if (!localSet || meta.size <= localCoinsCount) {
     const [firstChunk, secondChunk] = await Promise.all([

@@ -199,7 +199,7 @@ const { sparkUnusedTxDetails, isCoinFetchPending, isTagFetchPending } =
     }
 
     if (accountHeaderData.value.sparkAccount) {
-      console.log('UPDATING BALANCE');
+      console.debug('UPDATING BALANCE');
 
       const sparkBalance = await calculateCurrentSparkBalance();
 

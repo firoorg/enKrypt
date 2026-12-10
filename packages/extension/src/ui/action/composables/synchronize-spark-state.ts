@@ -47,7 +47,7 @@ export const useSynchronizeSparkState = (
   const synchronizeWorker = async () => {
     if (isWorkerRunning.value) {
       pendingWorkerRun.value = true;
-      console.log('Worker already running, skip start');
+      console.debug('Worker already running, skip start');
       return;
     }
 
@@ -168,7 +168,7 @@ export const useSynchronizeSparkState = (
         tagSyncFinished.value = false;
       }
 
-      console.log({ coinDone, tagDone, workerDone });
+      console.debug({ coinDone, tagDone, workerDone });
       if (workerDone && !pendingWorker) {
         workerFinished.value = false;
         sparkUnusedTxDetails.value = await markCoinsAsUsed(onBalanceCalculated);

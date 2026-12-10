@@ -40,7 +40,7 @@ async function fetchAllCoinInfos(
 
     const slicedSets = allSets.slice(lastSetId);
 
-    console.log({ slicedSets, lastSetId, allSets });
+    console.debug({ slicedSets, lastSetId, allSets });
 
     slicedSets.forEach((set, index) => {
       set.coins.forEach(coin => {

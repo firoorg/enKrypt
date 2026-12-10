@@ -223,7 +223,7 @@ export class BaseFiroWallet {
         );
       }
     }
-    console.log(`🔹 Total Spendable UTXOs: ${allUtxos.length}`);
+    console.debug(`🔹 Total Spendable UTXOs: ${allUtxos.length}`);
     return { spendableUtxos: allUtxos, addressKeyPairs: addressKeyPairMapping };
   }
 
@@ -390,7 +390,7 @@ export class BaseFiroWallet {
     const setsMeta = await this.getSetsMeta();
 
     const setsPromises = setsMeta.map(async (metaItem, i) => {
-      console.log(`starting to fetch setId: ${i + 1}`);
+      console.debug(`starting to fetch setId: ${i + 1}`);
       const [firstChunk, secondChunk] = await Promise.all([
         this.fetchAnonymitySetSector(
           i + 1,
