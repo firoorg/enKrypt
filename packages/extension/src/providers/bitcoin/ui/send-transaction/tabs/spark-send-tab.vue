@@ -76,7 +76,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { toBN } from 'web3-utils';
 import SendSparkAddressInput from '../components/send-spark-address-input.vue';
 import SendTokenSelect from '../components/send-token-select.vue';
-import { calculateCurrentSparkBalance } from '@/libs/utils/updateAndSync/calculateCurrentSparkBalance';
+import { calculateSpendableSparkBalance } from '@/libs/utils/updateAndSync/calculateCurrentSparkBalance';
 import useAsyncComputed from '@action/composables/async-computed';
 const router = useRouter();
 const route = useRoute();
@@ -148,7 +148,7 @@ const sendAmount = computed(() => {
 const { value: nativeBalanceAfterTransaction } = useAsyncComputed(async () => {
   void props.sparkAccount?.sparkBalance?.availableBalance;
   if (availableAsset.value) {
-    const sparkBalance = await calculateCurrentSparkBalance();
+    const sparkBalance = await calculateSpendableSparkBalance();
 
     return toBN(String(sparkBalance)).sub(
       toBN(toBase(sendAmount.value, props.network.decimals)),
@@ -159,14 +159,14 @@ const { value: nativeBalanceAfterTransaction } = useAsyncComputed(async () => {
 
 const { value: assetMaxValue } = useAsyncComputed(async () => {
   void props.sparkAccount?.sparkBalance?.availableBalance;
-  const sparkBalance = await calculateCurrentSparkBalance();
+  const sparkBalance = await calculateSpendableSparkBalance();
   return fromBase(sparkBalance, props.network.decimals);
 }, '');
 
 watch(
   () => props.sparkAccount?.sparkBalance?.availableBalance,
   async () => {
-    availableAsset.value.balance = await calculateCurrentSparkBalance();
+    availableAsset.value.balance = await calculateSpendableSparkBalance();
   },
   { immediate: true },
 );

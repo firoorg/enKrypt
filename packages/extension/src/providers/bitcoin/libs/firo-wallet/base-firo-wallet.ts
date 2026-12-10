@@ -16,6 +16,7 @@ import {
 import { firoElectrum } from '../electrum-client/electrum-client';
 import configs from './configs';
 import { FiroSecretsRequiredError } from './errors';
+import { getSessionStorageArea } from './session-storage';
 import { getSparkState } from '@/libs/spark-handler/generateSparkWallet';
 import BrowserStorage from '@/libs/common/browser-storage';
 import { InternalStorageNamespace } from '@/types/provider';
@@ -55,6 +56,7 @@ const NETWORK = {
 
 export class BaseFiroWallet {
   #storage: Storage;
+  #secretStorage: Storage | undefined;
   secret: string | undefined = undefined;
   seed: string = '';
   network = NETWORK;
@@ -77,13 +79,37 @@ export class BaseFiroWallet {
     this.#storage = new BrowserStorage(InternalStorageNamespace.firoWallet);
   }
 
+  /** The secret lives in session storage, in memory only, never on disk.
+   * Firefox before 115 has none and keeps it in #storage as before. Looked up
+   * on first use: the Spark workers load this class but have no session
+   * storage (see getSessionStorageArea). */
+  #getSecretStorage(): Storage {
+    if (!this.#secretStorage) {
+      const sessionArea = getSessionStorageArea();
+      this.#secretStorage = sessionArea
+        ? new BrowserStorage(InternalStorageNamespace.firoWallet, sessionArea)
+        : this.#storage;
+    }
+    return this.#secretStorage;
+  }
+
+  /** Earlier versions kept the secret in #storage (IndexedDB, on disk). */
+  async #removeSecretFromDisk(): Promise<void> {
+    if (this.#getSecretStorage() === this.#storage) return;
+    await this.#storage.remove(configs.STORAGE_KEYS.FIRO_WALLET_SECRET);
+  }
+
   async setSecret(secret: string): Promise<void> {
     this.secret = secret;
     this.seed = (await bip39.mnemonicToSeed(this.secret)).toString('hex');
-    await this.#storage.set(configs.STORAGE_KEYS.FIRO_WALLET_SECRET, {
-      secret,
-      seed: this.seed,
-    });
+    await this.#getSecretStorage().set(
+      configs.STORAGE_KEYS.FIRO_WALLET_SECRET,
+      {
+        secret,
+        seed: this.seed,
+      },
+    );
+    await this.#removeSecretFromDisk();
   }
 
   async clearSecret(): Promise<void> {
@@ -95,11 +121,16 @@ export class BaseFiroWallet {
     this.internal_addresses_cache = {};
     this.external_addresses_cache = {};
     this.addresses2Check = null;
-    await this.#storage.remove(configs.STORAGE_KEYS.FIRO_WALLET_SECRET);
+    await this.#getSecretStorage().remove(
+      configs.STORAGE_KEYS.FIRO_WALLET_SECRET,
+    );
+    // Also runs on every background start, so a copy an earlier version left
+    // on disk is removed after updating.
+    await this.#removeSecretFromDisk();
   }
 
   private async getStoredSecret(): Promise<{ secret: string; seed: string }> {
-    const value = await this.#storage.get(
+    const value = await this.#getSecretStorage().get(
       configs.STORAGE_KEYS.FIRO_WALLET_SECRET,
     );
     if (!value || !value.secret) {
@@ -109,7 +140,7 @@ export class BaseFiroWallet {
   }
 
   async hasSecret(): Promise<boolean> {
-    const value = await this.#storage.get(
+    const value = await this.#getSecretStorage().get(
       configs.STORAGE_KEYS.FIRO_WALLET_SECRET,
     );
     return !!value?.secret;
@@ -157,8 +188,8 @@ export class BaseFiroWallet {
       });
 
       if (address !== derivedAddress) {
-        console.error(
-          `🚨 Derived address mismatch! Expected: ${address}, Got: ${derivedAddress}`,
+        throw new Error(
+          `Firo key derivation mismatch for address ${address}: derived ${derivedAddress}`,
         );
       }
 
@@ -192,7 +223,7 @@ export class BaseFiroWallet {
         );
       }
     }
-    console.log(`🔹 Total Spendable UTXOs: ${allUtxos.length}`);
+    console.debug(`🔹 Total Spendable UTXOs: ${allUtxos.length}`);
     return { spendableUtxos: allUtxos, addressKeyPairs: addressKeyPairMapping };
   }
 
@@ -359,7 +390,7 @@ export class BaseFiroWallet {
     const setsMeta = await this.getSetsMeta();
 
     const setsPromises = setsMeta.map(async (metaItem, i) => {
-      console.log(`starting to fetch setId: ${i + 1}`);
+      console.debug(`starting to fetch setId: ${i + 1}`);
       const [firstChunk, secondChunk] = await Promise.all([
         this.fetchAnonymitySetSector(
           i + 1,

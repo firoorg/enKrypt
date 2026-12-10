@@ -116,7 +116,7 @@ export default async (
       });
     })
     .catch(error => {
-      console.log({ error });
+      console.debug({ error });
       return [];
     });
 };

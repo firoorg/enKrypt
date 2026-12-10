@@ -44,7 +44,7 @@ export default class FiroElectrumClient extends ElectrumClient {
           clientName,
           electrumProtocolVersion,
         ]);
-        console.log(`Negotiated version: [${version}]`);
+        console.debug(`Negotiated version: [${version}]`);
       }
     } catch (err) {
       self.status = 0;

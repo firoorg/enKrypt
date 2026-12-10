@@ -45,7 +45,7 @@ export const getSpendKeyObj = async (wasm: WasmModule, seed?: Buffer) => {
 
     return spendKeyObj;
   } catch (e) {
-    console.log(e);
+    console.debug(e);
     return 0;
   } finally {
     if (spendKeyDataObj && spendKeyDataObj !== 0) {

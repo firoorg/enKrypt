@@ -80,6 +80,7 @@ import { trackSendEvents } from '@/libs/metrics';
 import { SendEventType } from '@/libs/metrics/types';
 import { createTempTx } from '@/libs/spark-handler/createTempTx';
 import { getFee } from '@/libs/spark-handler/getFee';
+import { getMintScript } from '@/libs/spark-handler/getMintScript';
 import { getMintTxData } from '@/libs/spark-handler/getMintTxData';
 import { getTotalMintedAmount } from '@/libs/spark-handler/getTotalMintedAmount';
 import { DEFAULT_BTC_NETWORK, getNetworkByName } from '@/libs/utils/networks';
@@ -146,6 +147,7 @@ const calculatePreviewFee = async () => {
         txHashLength: Buffer.from(txid, 'hex').length,
       })),
     });
+    const mintScript = getMintScript(mintTxData);
     const inputAmountBn = getTotalMintedAmount(spendableUtxos);
 
     const tempTx = createTempTx({
@@ -157,7 +159,7 @@ const calculatePreviewFee = async () => {
       spendableUtxos,
       mintValueOutput: [
         {
-          script: Buffer.from(mintTxData?.[0]?.scriptPubKey ?? '', 'hex'),
+          script: mintScript,
           value: amountToSendBN.toNumber(),
         },
       ],
@@ -228,6 +230,7 @@ const sendAction = async () => {
         txHashLength: Buffer.from(txid, 'hex').length,
       })),
     });
+    const mintScript = getMintScript(mintTxData);
 
     const inputAmountBn = getTotalMintedAmount(spendableUtxos);
 
@@ -241,7 +244,7 @@ const sendAction = async () => {
       spendableUtxos,
       mintValueOutput: [
         {
-          script: Buffer.from(mintTxData?.[0]?.scriptPubKey ?? '', 'hex'),
+          script: mintScript,
           value: amountToSendBN.toNumber(),
         },
       ],
@@ -270,12 +273,11 @@ const sendAction = async () => {
       spendableUtxos,
       mintValueOutput: [
         {
-          script: Buffer.from(mintTxData?.[0]?.scriptPubKey ?? '', 'hex'),
+          script: mintScript,
           value: amountToSendBN.toNumber(),
         },
       ],
     }).toHex();
-    console.log('Raw Mint Transaction:', rawTx);
 
     const txActivity: Activity = {
       from: network.value.displayAddress(txData.fromAddress),

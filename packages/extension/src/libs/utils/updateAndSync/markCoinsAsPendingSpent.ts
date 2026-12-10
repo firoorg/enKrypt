@@ -13,6 +13,8 @@ const db = new IndexedDBHelper();
 export const getActivePendingSpentTags = async (): Promise<
   PendingSpentCoinTag[]
 > => {
+  // The shared db instance is only usable once its open has settled.
+  await db.waitInit();
   const pendingSpentCoinsTags = await db.readData<PendingSpentCoinTag[]>(
     DB_DATA_KEYS.pendingSpentCoinsTags,
   );

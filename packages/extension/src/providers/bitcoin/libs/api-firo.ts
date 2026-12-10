@@ -6,6 +6,7 @@ import { BaseFiroWallet } from './firo-wallet/base-firo-wallet';
 import { UnspentTxOutputModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { ECPairInterface } from 'ecpair';
 import { Transaction as FTransaction } from 'bitcoinjs-lib-firo';
+import { isAlreadyBroadcastError } from './firo-broadcast-errors';
 
 class API implements ProviderAPIInterface {
   node: string;
@@ -194,10 +195,25 @@ class API implements ProviderAPIInterface {
         },
         body: JSON.stringify({ rawtx }),
       });
-      const response = await res.json();
-      if (response.error) throw new Error(response.message);
-      return response;
+      // Insight often answers a rejection with plain text, not JSON.
+      const text = await res.text();
+      let response;
+      try {
+        response = JSON.parse(text);
+      } catch {
+        throw new Error(text);
+      }
+      if (!res.ok || typeof response?.txid !== 'string') {
+        const message = [response, response?.message, response?.error].find(
+          value => typeof value === 'string' && value,
+        );
+        throw new Error(message || text);
+      }
+      return { txid: response.txid };
     } catch (err) {
+      if (isAlreadyBroadcastError(err)) {
+        return this.#getAlreadyBroadcastTxid(rawtx, err);
+      }
       console.error(
         'Firo broadcastTx via explorer API failed, falling back to electrum:',
         err,
@@ -206,9 +222,22 @@ class API implements ProviderAPIInterface {
         const txid = await this.#wallet.broadcastTransaction(rawtx);
         return { txid };
       } catch (electrumErr) {
+        if (isAlreadyBroadcastError(electrumErr)) {
+          return this.#getAlreadyBroadcastTxid(rawtx, err);
+        }
         console.error('Firo broadcastTx electrum fallback failed:', electrumErr);
         return Promise.reject(err);
       }
+    }
+  }
+
+  /** The node already has this transaction, so an earlier broadcast went
+   * through: report it as sent. Never reports success without a txid. */
+  #getAlreadyBroadcastTxid(rawtx: string, error: unknown): { txid: string } {
+    try {
+      return { txid: FTransaction.fromHex(rawtx).getId() };
+    } catch {
+      throw error;
     }
   }
 

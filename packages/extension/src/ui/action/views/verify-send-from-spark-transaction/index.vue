@@ -379,43 +379,11 @@ const sendAction = async () => {
     await sparkSendLock.run(async () => {
       const { hex: rawTx, selectedTags } = built;
 
-      console.log('rawTx in vue', rawTx?.slice(0, 14));
+      console.debug('rawTx in vue', rawTx?.slice(0, 14));
 
+      let txid: string;
       try {
-        const { txid } = await api.broadcastTx(rawTx);
-
-        await markCoinsAsPendingSpent(selectedTags, txid);
-
-        trackSendEvents(SendEventType.SendComplete, {
-          network: network.value.name,
-        });
-        await activityState
-          .addActivities(
-            [
-              {
-                ...txActivity,
-                ...{ transactionHash: txid },
-              },
-            ],
-            getSparkHistoryOptions(network.value.name),
-          )
-          .catch(error => {
-            console.error('Failed to save Spark send to history', error);
-          });
-
-        isSendDone.value = true;
-        if (getCurrentContext() === 'popup') {
-          setTimeout(() => {
-            isProcessing.value = false;
-            router.go(-2);
-          }, 4500);
-        } else {
-          setTimeout(() => {
-            isProcessing.value = false;
-            window.close();
-          }, 1500);
-        }
-        emits('update:spark-state-changed', network.value);
+        ({ txid } = await api.broadcastTx(rawTx));
       } catch (error: any) {
         trackSendEvents(SendEventType.SendFailed, {
           network: network.value.name,
@@ -430,7 +398,51 @@ const sendAction = async () => {
         isProcessing.value = false;
         errorMsg.value = getErrorMessage(error);
         console.error('ERROR', error);
+        return;
       }
+
+      // The transaction is on the network from here on, so nothing below may
+      // turn the send into a failure.
+      try {
+        await markCoinsAsPendingSpent(selectedTags, txid);
+      } catch (error) {
+        console.error('Failed to mark Spark coins as pending spent', error);
+      }
+
+      try {
+        trackSendEvents(SendEventType.SendComplete, {
+          network: network.value.name,
+        });
+      } catch (error) {
+        console.error('Failed to track Spark send', error);
+      }
+      await activityState
+        .addActivities(
+          [
+            {
+              ...txActivity,
+              ...{ transactionHash: txid },
+            },
+          ],
+          getSparkHistoryOptions(network.value.name),
+        )
+        .catch(error => {
+          console.error('Failed to save Spark send to history', error);
+        });
+
+      isSendDone.value = true;
+      if (getCurrentContext() === 'popup') {
+        setTimeout(() => {
+          isProcessing.value = false;
+          router.go(-2);
+        }, 4500);
+      } else {
+        setTimeout(() => {
+          isProcessing.value = false;
+          window.close();
+        }, 1500);
+      }
+      emits('update:spark-state-changed', network.value);
     });
   } catch (error: any) {
     trackSendEvents(SendEventType.SendFailed, {

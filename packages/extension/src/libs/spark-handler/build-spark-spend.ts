@@ -23,7 +23,6 @@ import { intersectSets } from '@action/utils/set-utils';
 import { createTempFromSparkTx } from '@/libs/spark-handler/createTempFromSparkTx';
 import { getActivePendingSpentTags } from '@/libs/utils/updateAndSync/markCoinsAsPendingSpent';
 import BigNumber from 'bignumber.js';
-import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
 import {
   selectSpendCoins,
   SpendCoin,
@@ -50,6 +49,8 @@ export type BuildSparkSpendRequest = {
   amount: string;
   isMax: boolean;
   isSparkTransaction: boolean;
+  /** Wallet seed, read by the page (see sendFromSparkAddress). */
+  seed: Uint8Array;
 };
 
 /** Messages the spend worker sends back. */
@@ -202,12 +203,15 @@ async function createSparkSpend({
   const sparkTxType = SPARK_TX_TYPE;
   const spendVersion = SPARK_SPEND_VERSION;
 
+  // Each handle is reset once freed, so a second cleanup frees nothing twice.
   const cleanup = () => {
     if (spendKeyObj && spendKeyObj !== 0) {
       Module.ccall('js_freeSpendKey', null, ['number'], [spendKeyObj]);
+      spendKeyObj = 0;
     }
     if (fullViewKeyObj && fullViewKeyObj !== 0) {
       Module.ccall('js_freeFullViewKey', null, ['number'], [fullViewKeyObj]);
+      fullViewKeyObj = 0;
     }
     if (incomingViewKeyObj && incomingViewKeyObj !== 0) {
       Module.ccall(
@@ -216,12 +220,15 @@ async function createSparkSpend({
         ['number'],
         [incomingViewKeyObj],
       );
+      incomingViewKeyObj = 0;
     }
     if (senderAddressObj && senderAddressObj !== 0) {
       Module.ccall('js_freeAddress', null, ['number'], [senderAddressObj]);
+      senderAddressObj = 0;
     }
     if (recipientAddressObj && recipientAddressObj !== 0) {
       Module.ccall('js_freeAddress', null, ['number'], [recipientAddressObj]);
+      recipientAddressObj = 0;
     }
     if (recipientsVector) {
       Module.ccall(
@@ -230,9 +237,11 @@ async function createSparkSpend({
         ['number'],
         [recipientsVector],
       );
+      recipientsVector = 0;
     }
     if (coinsList) {
       Module.ccall('js_freeSparkSpendCoinsList', null, ['number'], [coinsList]);
+      coinsList = 0;
     }
     if (coverSetDataMap && coverSetDataMap !== 0) {
       Module.ccall(
@@ -241,6 +250,7 @@ async function createSparkSpend({
         ['number'],
         [coverSetDataMap],
       );
+      coverSetDataMap = 0;
     }
     if (privateRecipientsVector) {
       Module.ccall(
@@ -249,6 +259,7 @@ async function createSparkSpend({
         ['number'],
         [privateRecipientsVector],
       );
+      privateRecipientsVector = 0;
     }
     if (idAndBlockHashesMap) {
       Module.ccall(
@@ -257,9 +268,11 @@ async function createSparkSpend({
         ['number'],
         [idAndBlockHashesMap],
       );
+      idAndBlockHashesMap = 0;
     }
     if (deserializedCoinObj) {
       Module._free(deserializedCoinObj);
+      deserializedCoinObj = 0;
     }
     if (result && result !== 0) {
       Module.ccall(
@@ -268,533 +281,555 @@ async function createSparkSpend({
         ['number'],
         [result],
       );
+      result = 0;
     }
     if (coverSetData && coverSetData !== 0) {
       Module.ccall('js_freeCoverSetData', null, ['number'], [coverSetData]);
+      coverSetData = 0;
     }
   };
 
-  onProgress({ stage: 'coins' });
-  spendKeyObj = await getSpendKeyObj(Module, seed);
-
-  const ownedCoins = ((await db.readData('myCoins')) || []) as OwnedCoinData[];
-
-  const usedCoinsTags = await db.readData<{ tags: string[] }>(
-    DB_DATA_KEYS.usedCoinsTags,
-  );
-  const pendingSpentTags = await getActivePendingSpentTags();
-  const coinsTagsSet = new Set([
-    ...(usedCoinsTags?.tags ?? []),
-    ...pendingSpentTags.map(entry => entry.tag),
-  ]);
-  const myCoinsTagsSet = new Set((ownedCoins ?? []).map(coin => coin.tag));
-
-  const usedMyCoinsTagsSet = intersectSets(coinsTagsSet, myCoinsTagsSet);
-  const revalidatedCoins = ownedCoins.filter(ownedCoin => {
-    return !usedMyCoinsTagsSet.has(ownedCoin.tag);
-  });
-
-  const revalidatedUniqueCoins = Array.from(
-    removeDuplicates(new Set(revalidatedCoins)),
-  );
-
-  const spendCoinList: SpendCoin[] = [];
-
-  const keyObjects = await getIncomingViewKey(Module, spendKeyObj);
-
-  incomingViewKeyObj = keyObjects.incomingViewKeyObj;
-  fullViewKeyObj = keyObjects.fullViewKeyObj;
-
-  senderAddressObj = Module.ccall(
-    'js_getAddress',
-    'number',
-    ['number', 'number'],
-    [incomingViewKeyObj, diversifier],
-  );
-
-  if (isSparkTransaction) {
-    recipientAddressObj = Module.ccall(
-      'js_decodeAddress',
-      'number',
-      ['string', 'number'],
-      [to, Number(isTestNetwork)],
-    );
-
-    if (recipientAddressObj === 0) {
-      throw new Error('Failed to decode Spark recipient address');
-    }
-  }
-
-  // Create recipients vector for spend transaction
-  recipientsVector = Module.ccall(
-    'js_createRecipientsVectorForCreateSparkSpendTransaction',
-    'number',
-    ['number'],
-    [1], // intended final size
-  );
-
-  if (!isSparkTransaction) {
-    Module.ccall(
-      'js_addRecipientForCreateSparkSpendTransaction',
-      null,
-      ['number', 'number', 'number'],
-      [recipientsVector, BigInt(requestedAmount), 0],
-    );
-  }
-
-  privateRecipientsVector = Module.ccall(
-    'js_createPrivateRecipientsVectorForCreateSparkSpendTransaction',
-    'number',
-    ['number'],
-    [2], // intended final size
-  );
-
-  coinsList = Module.ccall(
-    'js_createCoinsListForCreateSparkSpendTransaction',
-    'number',
-    [],
-    [],
-  );
-
-  const coinMetaPromiseList: Promise<void>[] = [];
-
-  revalidatedUniqueCoins.forEach(ownedCoin => {
-    const myCoinMetaData = getSparkCoinInfo({
-      coin: ownedCoin.coin,
-      fullViewKeyObj,
-      incomingViewKeyObj,
-      wasmModule: Module,
-      keepMemory: true,
-    })
-      .then(data => {
-        if (!data.isUsed) {
-          spendCoinList.push({
-            coin: ownedCoin.coin,
-            setId: ownedCoin.setId,
-            metadata: data.metaData,
-            value: Number(data.value),
-            tag: ownedCoin.tag,
-          });
-        }
-      })
-      .catch(err => {
-        console.error('Error getting spark coin info', err);
-      });
-    coinMetaPromiseList.push(myCoinMetaData);
-  });
-
-  await Promise.allSettled(coinMetaPromiseList);
-
-  const selectedSpendCoins = selectSpendCoins(spendCoinList, requestedAmount, {
-    needsFeeSlack: !feeFromAmount,
-    extraCoins,
-    useAllCoins: useAllCoins || useFeeEstimate,
-    sweepDust: !feeFromAmount && !useAllCoins && !useFeeEstimate,
-  });
-
-  const selectedSpendAmount = selectedSpendCoins.reduce(
-    (total, coin) => total + coin.value,
-    0,
-  );
-
-  const spendStats = await readSpendStats(db);
-
-  if (useFeeEstimate) {
-    const feePerInput = spendStats.transparentFeePerInput;
-    if (!feePerInput) {
-      cleanup();
-      throw new FeeEstimateError('No stored fee estimate yet.');
-    }
-    requestedAmount =
-      selectedSpendAmount -
-      Math.ceil(feePerInput * selectedSpendCoins.length * FEE_ESTIMATE_BUFFER) -
-      MAX_TRANSPARENT_MARGIN;
-    if (requestedAmount <= 0) {
-      cleanup();
-      throw new FeeEstimateError('Fee estimate is larger than the balance.');
-    }
-  }
-
-  // Everything not sent to the recipient comes back as change. The change
-  // output carries the "subtract fee" flag, so the fee is paid by the sender.
-  const changeAmount = selectedSpendAmount - requestedAmount;
-
-  if (!selectedSpendCoins.length || selectedSpendAmount < requestedAmount) {
-    cleanup();
-    throw new Error(
-      `Not enough Spark balance to cover transaction amount. Requested ${requestedAmount}, selected ${selectedSpendAmount}.`,
-    );
-  }
-
-  const addPrivateRecipient = (
-    addressObj: number,
-    value: number,
-    subtractFee: boolean,
-  ) =>
-    Module.ccall(
-      'js_addPrivateRecipientForCreateSparkSpendTransaction',
-      null,
-      ['number', 'number', 'number', 'string', 'number'],
-      [
-        privateRecipientsVector,
-        addressObj,
-        BigInt(value),
-        'Private memo',
-        Number(subtractFee),
-      ],
-    );
-
-  if (isSparkTransaction) {
-    addPrivateRecipient(recipientAddressObj, requestedAmount, feeFromAmount);
-  }
-
-  if (!isSparkTransaction || (!feeFromAmount && changeAmount > 0)) {
-    addPrivateRecipient(senderAddressObj, changeAmount, true);
-  }
-
-  selectedSpendCoins.forEach(spendCoin => {
-    Module.ccall(
-      'js_setCSparkMintMetaId', // C++ function name
-      null, // Return type
-      ['number', 'number'], // Argument types
-      [spendCoin.metadata, spendCoin.setId],
-    );
-  });
-
   try {
-    selectedSpendCoins.forEach(spendCoin => {
-      Module.ccall(
-        'js_addCoinToListForCreateSparkSpendTransaction',
-        null,
-        ['number', 'number'],
-        [coinsList, spendCoin.metadata],
-      );
-    });
-  } catch (error) {
-    console.error('Error adding coins to list:', error);
-  }
-  coverSetDataMap = Module.ccall(
-    'js_createCoverSetDataMapForCreateSparkSpendTransaction',
-    'number',
-    [],
-    [],
-  );
-
-  const groupedBySet = selectedSpendCoins.reduce(
-    (acc, coin) => {
-      if (!acc[coin.setId]) {
-        acc[coin.setId] = [];
-      }
-      acc[coin.setId]?.push(coin);
-      return acc;
-    },
-    {} as Record<number, typeof spendCoinList>,
-  );
-
-  const deserializedCoinList: Record<string, number[]> = {};
-  const setsDataMap: Record<
-    string,
-    Awaited<ReturnType<typeof db.getSetById>>
-  > = {};
-
-  for (const setId in groupedBySet) {
-    setsDataMap[setId] = await db.getSetById(Number(setId));
-  }
-
-  const totalSetCoins = Object.values(setsDataMap).reduce(
-    (total, set) => total + (set?.coins.length ?? 0),
-    0,
-  );
-  let preparedSetCoins = 0;
-  onProgress({ stage: 'prepare', done: 0, total: totalSetCoins });
-
-  for (const set in groupedBySet) {
-    const fullSet = setsDataMap[set];
-    if (!fullSet) {
-      console.error(`Set with ID ${set} not found in database`);
-      continue;
+    onProgress({ stage: 'coins' });
+    spendKeyObj = await getSpendKeyObj(Module, seed);
+    if (!spendKeyObj) {
+      throw new Error('Failed to derive Spark spend key');
     }
-    fullSet.coins.forEach(coin => {
-      preparedSetCoins++;
-      if (preparedSetCoins % PREPARE_PROGRESS_STEP === 0) {
-        onProgress({
-          stage: 'prepare',
-          done: preparedSetCoins,
-          total: totalSetCoins,
-        });
-      }
 
-      const serializedCoin = getSerializedCoin(
-        coin[0] as string,
-      ) as unknown as ArrayLike<number>;
+    const ownedCoins = ((await db.readData('myCoins')) ||
+      []) as OwnedCoinData[];
 
-      const serializedCoinPointer = Module._malloc(serializedCoin.length);
-      Module.HEAPU8.set(serializedCoin, serializedCoinPointer);
+    const usedCoinsTags = await db.readData<{ tags: string[] }>(
+      DB_DATA_KEYS.usedCoinsTags,
+    );
+    const pendingSpentTags = await getActivePendingSpentTags();
+    const coinsTagsSet = new Set([
+      ...(usedCoinsTags?.tags ?? []),
+      ...pendingSpentTags.map(entry => entry.tag),
+    ]);
+    const myCoinsTagsSet = new Set((ownedCoins ?? []).map(coin => coin.tag));
 
-      const serialContext = getSerializedCoin(
-        coin[2] as string,
-      ) as unknown as ArrayLike<number>;
+    const usedMyCoinsTagsSet = intersectSets(coinsTagsSet, myCoinsTagsSet);
+    const revalidatedCoins = ownedCoins.filter(ownedCoin => {
+      return !usedMyCoinsTagsSet.has(ownedCoin.tag);
+    });
 
-      const serialContextPointer = Module._malloc(serialContext.length);
-      Module.HEAPU8.set(serialContext, serialContextPointer);
+    const revalidatedUniqueCoins = Array.from(
+      removeDuplicates(new Set(revalidatedCoins)),
+    );
 
-      deserializedCoinObj = Module.ccall(
-        'js_deserializeCoin',
+    const spendCoinList: SpendCoin[] = [];
+
+    const keyObjects = await getIncomingViewKey(Module, spendKeyObj);
+
+    incomingViewKeyObj = keyObjects.incomingViewKeyObj;
+    fullViewKeyObj = keyObjects.fullViewKeyObj;
+    if (!incomingViewKeyObj || !fullViewKeyObj) {
+      throw new Error('Failed to derive Spark view keys');
+    }
+
+    senderAddressObj = Module.ccall(
+      'js_getAddress',
+      'number',
+      ['number', 'number'],
+      [incomingViewKeyObj, diversifier],
+    );
+    if (!senderAddressObj) {
+      throw new Error('Failed to derive Spark sender address');
+    }
+
+    if (isSparkTransaction) {
+      recipientAddressObj = Module.ccall(
+        'js_decodeAddress',
         'number',
-        ['number', 'number', 'number', 'number'],
+        ['string', 'number'],
+        [to, Number(isTestNetwork)],
+      );
+
+      if (recipientAddressObj === 0) {
+        throw new Error('Failed to decode Spark recipient address');
+      }
+    }
+
+    // Create recipients vector for spend transaction
+    recipientsVector = Module.ccall(
+      'js_createRecipientsVectorForCreateSparkSpendTransaction',
+      'number',
+      ['number'],
+      [1], // intended final size
+    );
+
+    if (!isSparkTransaction) {
+      Module.ccall(
+        'js_addRecipientForCreateSparkSpendTransaction',
+        null,
+        ['number', 'number', 'number'],
+        [recipientsVector, BigInt(requestedAmount), 0],
+      );
+    }
+
+    privateRecipientsVector = Module.ccall(
+      'js_createPrivateRecipientsVectorForCreateSparkSpendTransaction',
+      'number',
+      ['number'],
+      [2], // intended final size
+    );
+
+    coinsList = Module.ccall(
+      'js_createCoinsListForCreateSparkSpendTransaction',
+      'number',
+      [],
+      [],
+    );
+
+    const coinMetaPromiseList: Promise<void>[] = [];
+
+    revalidatedUniqueCoins.forEach(ownedCoin => {
+      const myCoinMetaData = getSparkCoinInfo({
+        coin: ownedCoin.coin,
+        fullViewKeyObj,
+        incomingViewKeyObj,
+        wasmModule: Module,
+        keepMemory: true,
+      })
+        .then(data => {
+          if (!data.isUsed) {
+            spendCoinList.push({
+              coin: ownedCoin.coin,
+              setId: ownedCoin.setId,
+              metadata: data.metaData,
+              value: Number(data.value),
+              tag: ownedCoin.tag,
+            });
+          }
+        })
+        .catch(err => {
+          console.error('Error getting spark coin info', err);
+        });
+      coinMetaPromiseList.push(myCoinMetaData);
+    });
+
+    await Promise.allSettled(coinMetaPromiseList);
+
+    const selectedSpendCoins = selectSpendCoins(
+      spendCoinList,
+      requestedAmount,
+      {
+        needsFeeSlack: !feeFromAmount,
+        extraCoins,
+        useAllCoins: useAllCoins || useFeeEstimate,
+        sweepDust: !feeFromAmount && !useAllCoins && !useFeeEstimate,
+      },
+    );
+
+    const selectedSpendAmount = selectedSpendCoins.reduce(
+      (total, coin) => total + coin.value,
+      0,
+    );
+
+    const spendStats = await readSpendStats(db);
+
+    if (useFeeEstimate) {
+      const feePerInput = spendStats.transparentFeePerInput;
+      if (!feePerInput) {
+        throw new FeeEstimateError('No stored fee estimate yet.');
+      }
+      requestedAmount =
+        selectedSpendAmount -
+        Math.ceil(
+          feePerInput * selectedSpendCoins.length * FEE_ESTIMATE_BUFFER,
+        ) -
+        MAX_TRANSPARENT_MARGIN;
+      if (requestedAmount <= 0) {
+        throw new FeeEstimateError('Fee estimate is larger than the balance.');
+      }
+    }
+
+    // Everything not sent to the recipient comes back as change. The change
+    // output carries the "subtract fee" flag, so the fee is paid by the sender.
+    const changeAmount = selectedSpendAmount - requestedAmount;
+
+    if (!selectedSpendCoins.length || selectedSpendAmount < requestedAmount) {
+      throw new Error(
+        `Not enough Spark balance to cover transaction amount. Requested ${requestedAmount}, selected ${selectedSpendAmount}.`,
+      );
+    }
+
+    const addPrivateRecipient = (
+      addressObj: number,
+      value: number,
+      subtractFee: boolean,
+    ) =>
+      Module.ccall(
+        'js_addPrivateRecipientForCreateSparkSpendTransaction',
+        null,
+        ['number', 'number', 'number', 'string', 'number'],
         [
-          serializedCoinPointer,
-          serializedCoin.length,
-          serialContextPointer,
-          serialContext.length,
+          privateRecipientsVector,
+          addressObj,
+          BigInt(value),
+          'Private memo',
+          Number(subtractFee),
         ],
       );
 
-      if (!deserializedCoinList[set]) {
-        deserializedCoinList[set] = [];
-      }
-      deserializedCoinList[set].push(deserializedCoinObj);
-    });
-  }
-
-  for (const setId in groupedBySet) {
-    const fullSet = setsDataMap[setId];
-    if (!fullSet) {
-      console.error(`Set with ID ${setId} not found in database`);
-      continue;
+    if (isSparkTransaction) {
+      addPrivateRecipient(recipientAddressObj, requestedAmount, feeFromAmount);
     }
 
-    const coverSetRepresentation = Buffer.from(fullSet.setHash, 'base64');
-    const coverSetRepresentationPointer = Module._malloc(
-      coverSetRepresentation.length,
-    );
-    Module.HEAPU8.set(coverSetRepresentation, coverSetRepresentationPointer);
+    if (!isSparkTransaction || (!feeFromAmount && changeAmount > 0)) {
+      addPrivateRecipient(senderAddressObj, changeAmount, true);
+    }
 
-    coverSetData = Module.ccall(
-      'js_createCoverSetData',
-      'number',
-      ['number', 'number'],
-      [coverSetRepresentationPointer, coverSetRepresentation.length],
-    );
-
-    deserializedCoinList[setId].forEach(deserializedCoin => {
+    selectedSpendCoins.forEach(spendCoin => {
       Module.ccall(
-        'js_addCoinToCoverSetData',
-        null,
-        ['number', 'number'],
-        [coverSetData, deserializedCoin],
+        'js_setCSparkMintMetaId', // C++ function name
+        null, // Return type
+        ['number', 'number'], // Argument types
+        [spendCoin.metadata, spendCoin.setId],
       );
     });
 
-    // Add cover set data to map (with group ID 1)
-    Module.ccall(
-      'js_addCoverSetDataForCreateSparkSpendTransaction',
-      null,
-      ['number', 'number', 'number'],
-      [coverSetDataMap, BigInt(setId), coverSetData],
+    try {
+      selectedSpendCoins.forEach(spendCoin => {
+        Module.ccall(
+          'js_addCoinToListForCreateSparkSpendTransaction',
+          null,
+          ['number', 'number'],
+          [coinsList, spendCoin.metadata],
+        );
+      });
+    } catch (error) {
+      console.error('Error adding coins to list:', error);
+    }
+    coverSetDataMap = Module.ccall(
+      'js_createCoverSetDataMapForCreateSparkSpendTransaction',
+      'number',
+      [],
+      [],
     );
-  }
 
-  idAndBlockHashesMap = Module.ccall(
-    'js_createIdAndBlockHashesMapForCreateSparkSpendTransaction',
-    'number',
-    [],
-    [],
-  );
+    const groupedBySet = selectedSpendCoins.reduce(
+      (acc, coin) => {
+        if (!acc[coin.setId]) {
+          acc[coin.setId] = [];
+        }
+        acc[coin.setId]?.push(coin);
+        return acc;
+      },
+      {} as Record<number, typeof spendCoinList>,
+    );
 
-  for (const setId in groupedBySet) {
-    const fullSet = setsDataMap[setId];
-    if (!fullSet) {
-      console.error(`Set with ID ${setId} not found in database`);
-      continue;
+    const deserializedCoinList: Record<string, number[]> = {};
+    const setsDataMap: Record<
+      string,
+      Awaited<ReturnType<typeof db.getSetById>>
+    > = {};
+
+    for (const setId in groupedBySet) {
+      setsDataMap[setId] = await db.getSetById(Number(setId));
     }
 
-    Module.ccall(
-      'js_addIdAndBlockHashForCreateSparkSpendTransaction',
-      null,
-      ['number', 'number', 'string'],
+    const totalSetCoins = Object.values(setsDataMap).reduce(
+      (total, set) => total + (set?.coins.length ?? 0),
+      0,
+    );
+    let preparedSetCoins = 0;
+    onProgress({ stage: 'prepare', done: 0, total: totalSetCoins });
+
+    for (const set in groupedBySet) {
+      const fullSet = setsDataMap[set];
+      if (!fullSet) {
+        console.error(`Set with ID ${set} not found in database`);
+        continue;
+      }
+      fullSet.coins.forEach(coin => {
+        preparedSetCoins++;
+        if (preparedSetCoins % PREPARE_PROGRESS_STEP === 0) {
+          onProgress({
+            stage: 'prepare',
+            done: preparedSetCoins,
+            total: totalSetCoins,
+          });
+        }
+
+        const serializedCoin = getSerializedCoin(
+          coin[0] as string,
+        ) as unknown as ArrayLike<number>;
+
+        const serializedCoinPointer = Module._malloc(serializedCoin.length);
+        Module.HEAPU8.set(serializedCoin, serializedCoinPointer);
+
+        const serialContext = getSerializedCoin(
+          coin[2] as string,
+        ) as unknown as ArrayLike<number>;
+
+        const serialContextPointer = Module._malloc(serialContext.length);
+        Module.HEAPU8.set(serialContext, serialContextPointer);
+
+        deserializedCoinObj = Module.ccall(
+          'js_deserializeCoin',
+          'number',
+          ['number', 'number', 'number', 'number'],
+          [
+            serializedCoinPointer,
+            serializedCoin.length,
+            serialContextPointer,
+            serialContext.length,
+          ],
+        );
+
+        if (!deserializedCoinList[set]) {
+          deserializedCoinList[set] = [];
+        }
+        deserializedCoinList[set].push(deserializedCoinObj);
+      });
+    }
+
+    for (const setId in groupedBySet) {
+      const fullSet = setsDataMap[setId];
+      if (!fullSet) {
+        console.error(`Set with ID ${setId} not found in database`);
+        continue;
+      }
+
+      const coverSetRepresentation = Buffer.from(fullSet.setHash, 'base64');
+      const coverSetRepresentationPointer = Module._malloc(
+        coverSetRepresentation.length,
+      );
+      Module.HEAPU8.set(coverSetRepresentation, coverSetRepresentationPointer);
+
+      coverSetData = Module.ccall(
+        'js_createCoverSetData',
+        'number',
+        ['number', 'number'],
+        [coverSetRepresentationPointer, coverSetRepresentation.length],
+      );
+
+      deserializedCoinList[setId].forEach(deserializedCoin => {
+        Module.ccall(
+          'js_addCoinToCoverSetData',
+          null,
+          ['number', 'number'],
+          [coverSetData, deserializedCoin],
+        );
+      });
+
+      // Add cover set data to map (with group ID 1)
+      Module.ccall(
+        'js_addCoverSetDataForCreateSparkSpendTransaction',
+        null,
+        ['number', 'number', 'number'],
+        [coverSetDataMap, BigInt(setId), coverSetData],
+      );
+    }
+
+    idAndBlockHashesMap = Module.ccall(
+      'js_createIdAndBlockHashesMapForCreateSparkSpendTransaction',
+      'number',
+      [],
+      [],
+    );
+
+    for (const setId in groupedBySet) {
+      const fullSet = setsDataMap[setId];
+      if (!fullSet) {
+        console.error(`Set with ID ${setId} not found in database`);
+        continue;
+      }
+
+      Module.ccall(
+        'js_addIdAndBlockHashForCreateSparkSpendTransaction',
+        null,
+        ['number', 'number', 'string'],
+        [
+          idAndBlockHashesMap,
+          BigInt(setId),
+          base64ToReversedHex(fullSet.blockHash),
+        ],
+      );
+    }
+
+    const { txHashSig, additionalTxSize } = await createTempFromSparkTx({
+      network: networkInfo,
+      to,
+      amountSat: requestedAmount,
+      sparkTxType,
+      isSparkTransaction,
+    });
+
+    //tempTx// tx.signInput(0, spendKeyObj);  // ? how to sign? Is I need to sign wit all utxo keypairs? // ? how to add subtractFeeFromAmount? // ? what is spend transaction type? // https://github.com/firoorg/sparkmobile/blob/main/include/spark.h#L22
+    // tx.finalizeAllInputs();
+    // const txHash = tx.extractTransaction()
+
+    // const txHashSig = txHash.getHash()
+
+    // Extension commitment: empty hex for a plain spend (only Spark Name
+    // registrations commit to something else). Consumed by V2 spends; the
+    // pre-H2 wasm build ignores the extra arguments. Marshalled the same way
+    // as every other *Hex field in this API, via ccall's 'string' type.
+    const extensionCommitmentHex = '';
+
+    onProgress({ stage: 'prepare', done: totalSetCoins, total: totalSetCoins });
+    onProgress({
+      stage: 'prove',
+      inputs: selectedSpendCoins.length,
+      estimatedMs:
+        (spendStats.proofMsPerInput ?? DEFAULT_PROOF_MS_PER_INPUT) *
+        selectedSpendCoins.length,
+    });
+    const proveStart = performance.now();
+    // Create the spend transaction
+    result = Module.ccall(
+      'js_createSparkSpendTransaction',
+      'number',
       [
+        'number',
+        'number',
+        'number',
+        'number',
+        'number',
+        'number',
+        'number',
+        'number',
+        'string',
+        'number',
+        'number',
+        'string',
+      ],
+      [
+        spendKeyObj,
+        fullViewKeyObj,
+        incomingViewKeyObj,
+        recipientsVector,
+        privateRecipientsVector,
+        coinsList,
+        coverSetDataMap,
         idAndBlockHashesMap,
-        BigInt(setId),
-        base64ToReversedHex(fullSet.blockHash),
+        txHashSig,
+        additionalTxSize,
+        spendVersion,
+        extensionCommitmentHex,
       ],
     );
-  }
 
-  const { txHashSig, additionalTxSize } = await createTempFromSparkTx({
-    network: networkInfo,
-    to,
-    amountSat: requestedAmount,
-    sparkTxType,
-    isSparkTransaction,
-  });
+    await saveSpendStats(db, {
+      proofMsPerInput: Math.round(
+        (performance.now() - proveStart) / selectedSpendCoins.length,
+      ),
+    });
 
-  //tempTx// tx.signInput(0, spendKeyObj);  // ? how to sign? Is I need to sign wit all utxo keypairs? // ? how to add subtractFeeFromAmount? // ? what is spend transaction type? // https://github.com/firoorg/sparkmobile/blob/main/include/spark.h#L22
-  // tx.finalizeAllInputs();
-  // const txHash = tx.extractTransaction()
-
-  // const txHashSig = txHash.getHash()
-
-  // Extension commitment: empty hex for a plain spend (only Spark Name
-  // registrations commit to something else). Consumed by V2 spends; the
-  // pre-H2 wasm build ignores the extra arguments. Marshalled the same way
-  // as every other *Hex field in this API, via ccall's 'string' type.
-  const extensionCommitmentHex = '';
-
-  onProgress({ stage: 'prepare', done: totalSetCoins, total: totalSetCoins });
-  onProgress({
-    stage: 'prove',
-    inputs: selectedSpendCoins.length,
-    estimatedMs:
-      (spendStats.proofMsPerInput ?? DEFAULT_PROOF_MS_PER_INPUT) *
-      selectedSpendCoins.length,
-  });
-  const proveStart = performance.now();
-  // Create the spend transaction
-  result = Module.ccall(
-    'js_createSparkSpendTransaction',
-    'number',
-    [
-      'number',
-      'number',
-      'number',
-      'number',
-      'number',
-      'number',
-      'number',
-      'number',
-      'string',
-      'number',
-      'number',
-      'string',
-    ],
-    [
-      spendKeyObj,
-      fullViewKeyObj,
-      incomingViewKeyObj,
-      recipientsVector,
-      privateRecipientsVector,
-      coinsList,
-      coverSetDataMap,
-      idAndBlockHashesMap,
-      txHashSig,
-      additionalTxSize,
-      spendVersion,
-      extensionCommitmentHex,
-    ],
-  );
-
-  await saveSpendStats(db, {
-    proofMsPerInput: Math.round(
-      (performance.now() - proveStart) / selectedSpendCoins.length,
-    ),
-  });
-
-  if (!result) {
-    const hasUnselectedCoins = selectedSpendCoins.length < spendCoinList.length;
-    cleanup();
-    if (useFeeEstimate) {
-      throw new FeeEstimateError('Stored fee estimate was too low.');
-    }
-    if (hasUnselectedCoins && !useAllCoins) {
-      throw new SparkFeeShortfallError(
-        'Selected Spark coins do not cover the amount and network fee.',
+    if (!result) {
+      const hasUnselectedCoins =
+        selectedSpendCoins.length < spendCoinList.length;
+      if (useFeeEstimate) {
+        throw new FeeEstimateError('Stored fee estimate was too low.');
+      }
+      if (hasUnselectedCoins && !useAllCoins) {
+        throw new SparkFeeShortfallError(
+          'Selected Spark coins do not cover the amount and network fee.',
+        );
+      }
+      throw new Error(
+        'Failed to create Spark spend transaction. Wasm returned a null result; check the preceding Spark wasm logs for the specific reason.',
       );
     }
-    throw new Error(
-      'Failed to create Spark spend transaction. Wasm returned a null result; check the preceding Spark wasm logs for the specific reason.',
+
+    const serializedSpend = Module.ccall(
+      'js_getCreateSparkSpendTxResultSerializedSpend',
+      'number', // returns a pointer to the beginning of a byte array
+      ['number'],
+      [result],
     );
-  }
 
-  const serializedSpend = Module.ccall(
-    'js_getCreateSparkSpendTxResultSerializedSpend',
-    'number', // returns a pointer to the beginning of a byte array
-    ['number'],
-    [result],
-  );
-
-  const serializedSpendSize = Module.ccall(
-    'js_getCreateSparkSpendTxResultSerializedSpendSize',
-    'number',
-    ['number'],
-    [result],
-  );
-
-  const fee = Number(
-    Module.ccall(
-      'js_getCreateSparkSpendTxResultFee',
+    const serializedSpendSize = Module.ccall(
+      'js_getCreateSparkSpendTxResultSerializedSpendSize',
       'number',
       ['number'],
       [result],
-    ),
-  );
-
-  const serializedSpendBytes = new Uint8Array(
-    Module.HEAPU8.buffer,
-    serializedSpend,
-    serializedSpendSize,
-  );
-
-  // Make a copy (optional, because the above is just a view into WASM memory)
-  const spendDataCopy = new Uint8Array(serializedSpendBytes);
-
-  // If you need hex
-  const hex = Array.from(spendDataCopy)
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-
-  const outputScriptsSize = Module.ccall(
-    'js_getCreateSparkSpendTxResultOutputScriptsSize',
-    'number',
-    ['number'],
-    [result],
-  );
-  const scripts = [];
-
-  // Get each output script
-  for (let i = 0; i < outputScriptsSize; i++) {
-    const scriptPtr = Module.ccall(
-      'js_getCreateSparkSpendTxResultOutputScriptAt',
-      'number', // returns a pointer to the beginning of a byte array
-      ['number', 'number'],
-      [result, i],
     );
-    const scriptSize = Module.ccall(
-      'js_getCreateSparkSpendTxResultOutputScriptSizeAt',
+
+    const fee = Number(
+      Module.ccall(
+        'js_getCreateSparkSpendTxResultFee',
+        'number',
+        ['number'],
+        [result],
+      ),
+    );
+
+    const serializedSpendBytes = new Uint8Array(
+      Module.HEAPU8.buffer,
+      serializedSpend,
+      serializedSpendSize,
+    );
+
+    // Make a copy (optional, because the above is just a view into WASM memory)
+    const spendDataCopy = new Uint8Array(serializedSpendBytes);
+
+    // If you need hex
+    const hex = Array.from(spendDataCopy)
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    const outputScriptsSize = Module.ccall(
+      'js_getCreateSparkSpendTxResultOutputScriptsSize',
       'number',
-      ['number', 'number'],
-      [result, i],
+      ['number'],
+      [result],
     );
+    const scripts = [];
 
-    const script = new Uint8Array(Module.HEAPU8.buffer, scriptPtr, scriptSize);
+    // Get each output script
+    for (let i = 0; i < outputScriptsSize; i++) {
+      const scriptPtr = Module.ccall(
+        'js_getCreateSparkSpendTxResultOutputScriptAt',
+        'number', // returns a pointer to the beginning of a byte array
+        ['number', 'number'],
+        [result, i],
+      );
+      const scriptSize = Module.ccall(
+        'js_getCreateSparkSpendTxResultOutputScriptSizeAt',
+        'number',
+        ['number', 'number'],
+        [result, i],
+      );
 
-    scripts.push(script);
-  }
-  const finalTx = buildFinalSparkSpendTransaction({
-    networkInfo,
-    scripts,
-    to,
-    isSparkTransaction,
-    requestedAmount,
-    serializedSpendHex: hex,
-    serializedSpendSize,
-    sparkTxType,
-  });
-  cleanup();
-  if (!isSparkTransaction) {
-    await saveSpendStats(db, {
-      transparentFeePerInput: fee / selectedSpendCoins.length,
+      const script = new Uint8Array(
+        Module.HEAPU8.buffer,
+        scriptPtr,
+        scriptSize,
+      );
+
+      scripts.push(script);
+    }
+    const finalTx = buildFinalSparkSpendTransaction({
+      networkInfo,
+      scripts,
+      to,
+      isSparkTransaction,
+      requestedAmount,
+      serializedSpendHex: hex,
+      serializedSpendSize,
+      sparkTxType,
     });
+    if (!isSparkTransaction) {
+      await saveSpendStats(db, {
+        transparentFeePerInput: fee / selectedSpendCoins.length,
+      });
+    }
+    return {
+      hex: finalTx,
+      selectedTags: selectedSpendCoins.map(coin => coin.tag),
+      fee,
+      recipientAmount:
+        isSparkTransaction && feeFromAmount
+          ? requestedAmount - fee
+          : requestedAmount,
+    };
+  } finally {
+    cleanup();
   }
-  return {
-    hex: finalTx,
-    selectedTags: selectedSpendCoins.map(coin => coin.tag),
-    fee,
-    recipientAmount:
-      isSparkTransaction && feeFromAmount
-        ? requestedAmount - fee
-        : requestedAmount,
-  };
 }
 
 const createSparkSpendWithFeeRetry = async (
@@ -819,15 +854,22 @@ const createSparkSpendWithFeeRetry = async (
 /** Builds the spend. Runs inside the spend worker; see sendFromSparkAddress. */
 export async function buildSparkSpend(
   Module: WasmModule,
-  { networkInfo, to, amount, isMax, isSparkTransaction }: BuildSparkSpendRequest,
+  {
+    networkInfo,
+    to,
+    amount,
+    isMax,
+    isSparkTransaction,
+    seed: seedBytes,
+  }: BuildSparkSpendRequest,
   onProgress: (progress: SparkSpendProgress) => void,
 ): Promise<SendFromSparkAddressResult> {
   const requestedAmount = getRequestedAmount(amount);
-  // One send can run several builds back to back (fee retries, the max-send
-  // probe), each up to an hour with many coins. The stored secret is cleared
-  // whenever the background restarts, so read it once here: a later build
-  // must not fail on a secret that expired while an earlier one was proving.
-  const seed = await new BaseFiroWallet().getSecret();
+  // The page reads the seed once per send and passes it in: a worker cannot
+  // reach the secret storage. Every build of this send (fee retries, the
+  // max-send probe) reuses it, so a secret cleared while an earlier build was
+  // proving cannot fail a later one.
+  const seed = Buffer.from(seedBytes);
   const baseParams = {
     Module,
     seed,
