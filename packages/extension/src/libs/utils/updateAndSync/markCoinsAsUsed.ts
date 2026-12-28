@@ -3,7 +3,11 @@ import { MyCoinModel } from '@/providers/bitcoin/libs/electrum-client/abstract-e
 import { reconcilePendingSpentTags } from './markCoinsAsPendingSpent';
 
 // txHash is the spending tx as the server sends it (base64, reversed bytes).
-export type SyncedSparkCoin = MyCoinModel & { txHash?: string | null };
+export type SyncedSparkCoin = MyCoinModel & {
+  txHash?: string | null;
+  // Keep the scan's independent spent flag while a tag also marks this coin.
+  metadataUsed?: boolean;
+};
 
 const db = new IndexedDBHelper();
 
@@ -16,18 +20,23 @@ export const markCoinsAsUsed = async (
   }>(DB_DATA_KEYS.usedCoinsTags);
   const coinsTagsSet = new Set(usedCoinsTags?.tags ?? []);
 
-  const myCoins = await db.readData<MyCoinModel[]>(DB_DATA_KEYS.myCoins);
+  const myCoins = await db.readData<SyncedSparkCoin[]>(DB_DATA_KEYS.myCoins);
 
-  if (!myCoins?.length || !usedCoinsTags?.tags?.length) {
+  if (!myCoins?.length || !usedCoinsTags?.tags) {
     await reconcilePendingSpentTags(coinsTagsSet);
     return myCoins ?? [];
   }
 
   const txHashesMap = new Map(usedCoinsTags.txHashes || []);
   const updatedCoins: SyncedSparkCoin[] = myCoins.map(coin => {
-    if (!coinsTagsSet.has(coin.tag)) return coin;
+    if (!coinsTagsSet.has(coin.tag)) {
+      // A replacement tag list can detach a previously confirmed spend.
+      if (!coin.txHash) return coin;
+      return { ...coin, isUsed: !!coin.metadataUsed, txHash: null };
+    }
     return {
       ...coin,
+      metadataUsed: coin.txHash ? coin.metadataUsed : coin.isUsed,
       isUsed: true,
       txHash: txHashesMap.get(coin.tag) || null,
     };

@@ -16,6 +16,11 @@ export const keepSpentFlags = (
   return rescannedCoins.map(coin => {
     const saved = spentByTag.get(coin.tag);
     if (!saved) return coin;
-    return { ...coin, isUsed: true, txHash: saved.txHash ?? null };
+    return {
+      ...coin,
+      metadataUsed: coin.isUsed,
+      isUsed: true,
+      txHash: saved.txHash ?? null,
+    };
   });
 };

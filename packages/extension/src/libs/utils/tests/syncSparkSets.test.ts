@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { keepSpentFlags } from '../updateAndSync/keepSpentFlags';
+import { markCoinsAsUsed } from '../updateAndSync/markCoinsAsUsed';
+import { sumSparkCoins } from '../updateAndSync/sumSparkCoins';
 import { syncTagsOnce } from '../updateAndSync/updateTagsSet';
 import { syncCoinSetsOnce } from '../updateAndSync/updateCoinSet';
 
@@ -18,9 +21,13 @@ vi.mock('@/providers/bitcoin/libs/firo-wallet/base-firo-wallet', () => ({
     }
   },
 }));
+vi.mock('../updateAndSync/markCoinsAsPendingSpent', () => ({
+  reconcilePendingSpentTags: vi.fn(),
+}));
 vi.mock('@action/db/indexedDB', () => ({
   DB_DATA_KEYS: {
     usedCoinsTags: 'tags',
+    myCoins: 'coins',
     sets: 'sets',
     lastCheckedSetIndex: 'cursor',
   },
@@ -151,6 +158,30 @@ describe('spent tag synchronization', () => {
     expect(wallet.getUsedCoinsTagsTxHashes).toHaveBeenLastCalledWith(0);
     expect(storage.get('tags')).toEqual({ tags: ['a', 'x'], txHashes });
   });
+
+  it.each([false, true])(
+    'reconciles detached spends after replacement (empty %s)',
+    async empty => {
+      const output = { coin: ['mint'], setHash: 'h', setId: 1 };
+      const scanned = [
+        { ...output, tag: 'a', value: 30n, isUsed: true },
+        { ...output, tag: 'b', value: 50n, isUsed: false },
+      ];
+      storage.set('coins', scanned);
+      const saved = await markCoinsAsUsed('wallet');
+      expect(sumSparkCoins(saved)).toBe('0');
+      const txHashes = empty ? [] : [['x', '3']];
+      wallet.getUsedCoinsTagsTxHashes.mockImplementation(
+        async (offset: number) => ({ tagsandtxids: txHashes.slice(offset) }),
+      );
+      await syncTagsOnce();
+      if (!empty) storage.set('coins', keepSpentFlags(saved, scanned));
+      const updated = await markCoinsAsUsed('wallet');
+      expect(updated[0]).toMatchObject({ isUsed: true, txHash: null });
+      expect(updated[1]).toMatchObject({ isUsed: false, txHash: null });
+      expect(sumSparkCoins(storage.get('coins'))).toBe('50');
+    },
+  );
 
   it('retains valid data after a malformed response', async () => {
     wallet.getUsedCoinsTagsTxHashes.mockResolvedValue({
