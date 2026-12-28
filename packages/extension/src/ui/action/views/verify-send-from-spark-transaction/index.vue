@@ -146,7 +146,7 @@ const emits = defineEmits<{
 const route = useRoute();
 const router = useRouter();
 const selectedNetwork: string = route.query.id as string;
-const txData: VerifyTransactionParams = JSON.parse(
+const txData: VerifyTransactionParams & { diversifier: number } = JSON.parse(
   Buffer.from(route.query.txData as string, 'base64').toString('utf8'),
 );
 
@@ -288,6 +288,7 @@ const buildTx = async (): Promise<boolean> => {
         txData.toAddress,
         fromBase(txData.toToken.amount, txData.toToken.decimals).toString(),
         {
+          sender: { address: txData.fromAddress, diversifier: txData.diversifier },
           isMax: txData.isMax,
           onProgress: onBuildProgress,
           signal: buildAbort.signal,

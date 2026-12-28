@@ -228,6 +228,7 @@ const sendAction = async () => {
             price: availableAsset.value.price || '0',
           },
           fromAddress: fromAccountAddress,
+          diversifier: props.accountInfo.selectedAccount?.pathIndex,
           fromAddressName: 'Spark Account',
           toAddress: addressTo.value,
           isMax: isMaxSelected.value,

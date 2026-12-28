@@ -43,6 +43,7 @@ export type SparkSpendProgress =
 
 /** Message the main thread sends to the spend worker. */
 export type BuildSparkSpendRequest = {
+  sender: { address: string; diversifier: number };
   networkInfo: bitcoin.Network;
   to: string;
   amount: string;
@@ -139,6 +140,7 @@ const buildFinalSparkSpendTransaction = ({
 };
 
 type CreateSparkSpendParams = {
+  sender: BuildSparkSpendRequest['sender'];
   Module: WasmModule;
   /** Spark child key, read once per send (see buildSparkSpend). */
   seed: Buffer;
@@ -178,6 +180,7 @@ const saveSpendStats = async (
 };
 
 async function createSparkSpend({
+  sender,
   Module,
   seed,
   lockTime,
@@ -204,7 +207,6 @@ async function createSparkSpend({
   let result = 0;
   const spendCoinList: SpendCoin[] = [];
   let coverSetData = 0;
-  const diversifier = 1n;
   const isTestNetwork = networkInfo.bech32 === 'tb';
   const db = new IndexedDBHelper();
 
@@ -337,10 +339,20 @@ async function createSparkSpend({
       'js_getAddress',
       'number',
       ['number', 'number'],
-      [incomingViewKeyObj, diversifier],
+      [incomingViewKeyObj, BigInt(sender.diversifier)],
     );
     if (!senderAddressObj) {
       throw new Error('Failed to derive Spark sender address');
+    }
+    // Never route change to a stale or unverified address from the send form.
+    const changeAddress = Module.ccall(
+      'js_encodeAddress',
+      'string',
+      ['number', 'number'],
+      [senderAddressObj, Number(isTestNetwork)],
+    );
+    if (changeAddress !== sender.address) {
+      throw new Error('Spark sender address does not match the selected account');
     }
 
     if (isSparkTransaction) {
@@ -832,6 +844,7 @@ const createSparkSpendWithFeeRetry = async (
 export async function buildSparkSpend(
   Module: WasmModule,
   {
+    sender,
     networkInfo,
     to,
     amount,
@@ -842,11 +855,15 @@ export async function buildSparkSpend(
   }: BuildSparkSpendRequest,
   onProgress: (progress: SparkSpendProgress) => void,
 ): Promise<SendFromSparkAddressResult> {
+  if (!Number.isSafeInteger(sender.diversifier) || sender.diversifier < 0) {
+    throw new Error('Invalid Spark sender address index');
+  }
   const requestedAmount = getRequestedAmount(amount);
   // The page passes the Spark child key once for this send. Fee retries
   // and the max-send probe reuse it until the worker terminates.
   const seed = Buffer.from(seedBytes);
   const baseParams = {
+    sender,
     Module,
     seed,
     lockTime,

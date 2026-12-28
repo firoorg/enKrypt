@@ -17,6 +17,7 @@ export type {
 } from '@/libs/spark-handler/build-spark-spend';
 
 export type SendFromSparkAddressOptions = {
+  sender: BuildSparkSpendRequest['sender'];
   isMax?: boolean;
   onProgress?: (progress: SparkSpendProgress) => void;
   /** Aborting stops the worker and rejects with the abort reason. */
@@ -31,7 +32,7 @@ export async function sendFromSparkAddress(
   networkInfo: bitcoin.Network,
   to: string,
   amount: string,
-  { isMax = false, onProgress, signal }: SendFromSparkAddressOptions = {},
+  { sender, isMax = false, onProgress, signal }: SendFromSparkAddressOptions,
 ): Promise<SendFromSparkAddressResult> {
   signal?.throwIfAborted();
   const isSparkTransaction = await isSparkAddress(to);
@@ -82,6 +83,7 @@ export async function sendFromSparkAddress(
     const request: BuildSparkSpendRequest = {
       // Callers often pass a Vue reactive proxy, which cannot be cloned.
       networkInfo: JSON.parse(JSON.stringify(networkInfo)),
+      sender,
       to,
       amount,
       isMax,
