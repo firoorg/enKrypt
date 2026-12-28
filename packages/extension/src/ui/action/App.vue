@@ -111,6 +111,7 @@ import {
   getOtherSigners,
 } from '@/libs/utils/accounts';
 import { DEFAULT_EVM_NETWORK, getNetworkByName } from '@/libs/utils/networks';
+import { createAsyncLock } from '@/libs/utils/async-mutex';
 import openOnboard from '@/libs/utils/open-onboard';
 import BTCAccountState from '@/providers/bitcoin/libs/accounts-state';
 import EVMAccountState from '@/providers/ethereum/libs/accounts-state';
@@ -306,14 +307,10 @@ const init = async () => {
     }
     manuallyLocked.value = false;
   }
+  const request = networkRequestId;
   const curNetwork = await domainState.getSelectedNetWork();
-  if (curNetwork) {
-    const savedNetwork = await getNetworkByName(curNetwork);
-    if (savedNetwork) setNetwork(savedNetwork);
-    else setNetwork(defaultNetwork);
-  } else {
-    setNetwork(defaultNetwork);
-  }
+  const savedNetwork = curNetwork && (await getNetworkByName(curNetwork));
+  if (request === networkRequestId) setNetwork(savedNetwork || defaultNetwork);
   await networksStore.setActiveNetworks();
   backupState.backup(true).catch(console.error);
   isLoading.value = false;
@@ -422,22 +419,23 @@ const loadSparkAccountInfo = async (
   }
 };
 
+const networkUpdates = createAsyncLock();
+let networkRequestId = 0;
 const setNetwork = async (network: BaseNetwork) => {
+  const request = ++networkRequestId;
+  const isCurrent = () => request === networkRequestId && !manuallyLocked.value;
   trackNetwork(NetworkChangeEvents.NetworkChangePopup, {
     provider: network.provider,
     network: network.name,
   });
-  if (!network.subNetworks) {
-    currentSubNetwork.value = '';
-  }
-
   const activeAccounts = await getAccountsByNetworkName(network.name);
   const inactiveAccounts = await kr.getAccounts(
     getOtherSigners(network.signer),
   );
 
   const selectedAddress = await domainState.getSelectedAddress();
-  if (manuallyLocked.value) return;
+  if (!isCurrent()) return;
+  if (!network.subNetworks) currentSubNetwork.value = '';
 
   let selectedAccount = activeAccounts[0];
   if (selectedAddress) {
@@ -467,18 +465,24 @@ const setNetwork = async (network: BaseNetwork) => {
     loadSparkAccountInfo(network, selectedAccount?.address);
   }
   const tabId = await domainState.getCurrentTabId();
+  // Once a provider change starts, finish it and its storage write in order.
+  // Account lookups and balance requests can still run concurrently.
+  await networkUpdates.run(async () => {
+    if (isCurrent()) await publishNetwork(network, tabId);
+  });
+  if (isCurrent()) await updateActiveBalances(network, activeAccounts);
+};
+
+const publishNetwork = async (network: BaseNetwork, tabId: number) => {
   const curSavedNetwork = await domainState.getSelectedNetWork();
 
-  if (
-    curSavedNetwork !== network.name &&
-    (currentNetwork.value as EvmNetwork).chainID
-  ) {
+  if (curSavedNetwork !== network.name && (network as EvmNetwork).chainID) {
     await sendToBackgroundFromAction({
       message: JSON.stringify({
         method: InternalMethods.changeNetwork,
-        params: [currentNetwork.value.name],
+        params: [network.name],
       }),
-      provider: currentNetwork.value.provider,
+      provider: network.provider,
       tabId,
     });
     await sendToBackgroundFromAction({
@@ -487,18 +491,18 @@ const setNetwork = async (network: BaseNetwork) => {
         params: [
           {
             method: MessageMethod.changeChainId,
-            params: [(currentNetwork.value as EvmNetwork).chainID],
+            params: [(network as EvmNetwork).chainID],
           },
         ],
       }),
-      provider: currentNetwork.value.provider,
+      provider: network.provider,
       tabId,
     });
   }
 
   if (
     curSavedNetwork !== network.name &&
-    currentNetwork.value.provider === ProviderName.kadena
+    network.provider === ProviderName.kadena
   ) {
     await sendToBackgroundFromAction({
       message: JSON.stringify({
@@ -506,11 +510,11 @@ const setNetwork = async (network: BaseNetwork) => {
         params: [
           {
             method: KadenaMessageMethod.changeNetwork,
-            params: [currentNetwork.value.name],
+            params: [network.name],
           },
         ],
       }),
-      provider: currentNetwork.value.provider,
+      provider: network.provider,
       tabId,
     });
   }
@@ -525,12 +529,10 @@ const setNetwork = async (network: BaseNetwork) => {
         },
       ],
     }),
-    provider: currentNetwork.value.provider,
+    provider: network.provider,
     tabId,
   });
-  domainState.setSelectedNetwork(network.name);
-
-  await updateActiveBalances(network, activeAccounts);
+  await domainState.setSelectedNetwork(network.name);
 };
 
 let balanceRequestId = 0;
@@ -565,17 +567,23 @@ const updateActiveBalances = async (
 };
 
 const checkAddress = async (activeAccount: EnkryptAccount) => {
+  const network = currentNetwork.value;
   isAddressRestricted.value = {
     isRestricted: false,
     address: '',
   };
   const isRestricted = await isWalletRestricted(
-    currentNetwork.value.displayAddress(activeAccount.address),
+    network.displayAddress(activeAccount.address),
   );
+  if (
+    currentNetwork.value !== network ||
+    accountHeaderData.value.selectedAccount?.address !== activeAccount.address
+  )
+    return;
   if (isRestricted) {
     isAddressRestricted.value = {
       isRestricted,
-      address: currentNetwork.value.displayAddress(activeAccount.address),
+      address: network.displayAddress(activeAccount.address),
     };
   }
 };
@@ -650,6 +658,7 @@ const switchToUnrestrictedAddress = () => {
 const locks = new BroadcastChannel('enkrypt-wallet-lock');
 const showLockScreen = () => {
   lockVersion.value++;
+  networkRequestId++;
   manuallyLocked.value = true;
   accountHeaderData.value.sparkAccount = null;
   router.replace({ name: 'lock-screen' });
