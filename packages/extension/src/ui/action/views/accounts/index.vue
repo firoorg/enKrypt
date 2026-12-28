@@ -11,11 +11,11 @@
         :settings="scrollSettings({ suppressScrollX: true })"
       >
         <accounts-list-item
-          v-for="(account, index) in displayActive"
-          :key="index"
+          v-for="account in displayActive"
+          :key="account.address"
           :name="account.name"
           :address="network.displayAddress(account.address)"
-          :amount="accountInfo.activeBalances[index]"
+          :amount="balancesByAddress.get(account.address)"
           :symbol="network.currencyName"
           :is-checked="accountInfo.selectedAccount?.address == account.address"
           :select="selectAccount"
@@ -24,8 +24,8 @@
           :identicon-element="network.identicon"
           :show-edit="true"
           :deletable="account.walletType !== WalletType.mnemonic"
-          @action:rename="renameAccount(index)"
-          @action:delete="deleteAccount(index)"
+          @action:rename="renameAccount(account)"
+          @action:delete="deleteAccount(account)"
         />
 
         <div v-if="displayInactive.length > 0" class="accounts__info">
@@ -177,16 +177,16 @@ const addAccountAction = () => {
   }, 100);
 };
 
-const renameAccount = (accountIdx: number) => {
-  accountToRename.value = props.accountInfo.activeAccounts[accountIdx];
+const renameAccount = (account: EnkryptAccount) => {
+  accountToRename.value = account;
   props.toggle();
   setTimeout(() => {
     isRenameAccount.value = true;
   }, 100);
 };
 
-const deleteAccount = (accountIdx: number) => {
-  accountToDelete.value = props.accountInfo.activeAccounts[accountIdx];
+const deleteAccount = (account: EnkryptAccount) => {
+  accountToDelete.value = account;
   props.toggle();
 
   setTimeout(() => {
@@ -259,6 +259,11 @@ function filterAndSortAccounts(accounts: EnkryptAccount[]) {
     return aPrimary.localeCompare(bPrimary);
   });
 }
+
+const balancesByAddress = computed(() => {
+  const { activeAccounts, activeBalances } = props.accountInfo;
+  return new Map(activeAccounts.map((a, i) => [a.address, activeBalances[i]]));
+});
 
 const displayActive = computed(() => {
   if (!searchInput.value || searchInput.value === '') {
