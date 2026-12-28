@@ -10,7 +10,7 @@ packages/extension/src/ui/action/views/network-activity/components/network-activ
         <balance-loader class="network-activity__loader-one" />
         <balance-loader
           v-if="
-            (isSparkBalanceFormattedPending || sparkBalanceFormatted === '-') &&
+            sparkBalanceFormatted === '-' &&
             network.name === NetworkNames.Firo
           "
           class="network-activity__loader-one"
@@ -31,13 +31,12 @@ packages/extension/src/ui/action/views/network-activity/components/network-activ
         </h3>
         <h6
           v-if="
-            !isSparkBalanceFormattedPending &&
             sparkBalanceFormatted !== '-' &&
             network.name === NetworkNames.Firo
           "
         >
           {{ sparkBalanceFormatted }}
-          <span>Private {{ symbol }}</span>
+          <span>Private {{ symbol }} (all accounts)</span>
         </h6>
 
         <span v-if="subnetwork !== ''">Chain {{ subnetwork }} &middot;</span>
@@ -106,8 +105,6 @@ import { AccountsHeaderData, SparkAccount } from '@action/types/account';
 import { NetworkNames } from '@enkryptcom/types';
 import SynchronizeState from '@action/views/network-activity/components/synchronize-state.vue';
 import Loader from '@action/icons/common/loader.vue';
-import useAsyncComputed from '@action/composables/async-computed';
-import { calculateCurrentSparkBalance } from '@/libs/utils/updateAndSync/calculateCurrentSparkBalance';
 import { BaseNetwork } from '@/types/base-network';
 
 const props = defineProps({
@@ -235,21 +232,21 @@ const isSyncing = computed(() => {
   return props.isCoinSyncing || props.isTagSyncing;
 });
 
-const {
-  value: sparkBalanceFormatted,
-  isPending: isSparkBalanceFormattedPending,
-} = useAsyncComputed(async () => {
-  void props.sparkAccount?.sparkBalance?.availableBalance;
-  const balance = await calculateCurrentSparkBalance();
-  if (balance === '0') return '0';
-  const decimalValue = fromBase(balance, props.network.decimals ?? 8);
-  return new BigNumber(decimalValue).toFormat(5);
-}, '-');
+const sparkBalance = computed(() => {
+  const balance = props.sparkAccount?.sparkBalance?.availableBalance;
+  return balance == null ? null : fromBase(balance, props.network.decimals);
+});
+
+const sparkBalanceFormatted = computed(() => {
+  if (sparkBalance.value == null) return '-';
+  if (sparkBalance.value === '0') return '0';
+  return new BigNumber(sparkBalance.value).toFormat(5);
+});
 
 const totalFiatAmount = computed(() => {
   const transparentFiat = parseFloat(props.fiatAmount) || 0;
   if (props.network.name === NetworkNames.Firo) {
-    const sparkVal = parseFloat(sparkBalanceFormatted.value) || 0;
+    const sparkVal = Number(sparkBalance.value);
     const price = parseFloat(props.tokenPrice) || 0;
     const sparkFiat = sparkVal * price;
     return transparentFiat + sparkFiat;
