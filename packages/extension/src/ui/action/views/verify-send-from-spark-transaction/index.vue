@@ -142,6 +142,7 @@ import FiroAPI from '@/providers/bitcoin/libs/api-firo';
 import { isFiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/errors';
 import { hasSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
 import SparkUnlockDialog from './components/spark-unlock-dialog.vue';
+import { walletCleared } from '@action/composables/reset-wallet';
 import { getSparkHistoryOptions } from '@/libs/utils/spark-history';
 
 const emits = defineEmits<{
@@ -392,6 +393,7 @@ const sendAction = async () => {
       try {
         ({ txid } = await api.broadcastTx(rawTx));
       } catch (error: any) {
+        if (walletCleared.value) return;
         if (error instanceof FiroBroadcastPendingError) {
           broadcastPending.value = true;
           errorMsg.value = error.message;
@@ -399,6 +401,7 @@ const sendAction = async () => {
         } else {
           // Keep reservations on lost replies, even if this page closes.
           if (error instanceof FiroBroadcastRejectedError) await release();
+          if (walletCleared.value) return;
           trackSendEvents(SendEventType.SendFailed, {
             network: network.value.name,
             error: error.message,
@@ -412,6 +415,8 @@ const sendAction = async () => {
         }
       }
 
+      // A reset in another tab may have finished during broadcast.
+      if (walletCleared.value) return;
       try {
         if (!broadcastPending.value) {
           trackSendEvents(SendEventType.SendComplete, {
