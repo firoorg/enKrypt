@@ -109,7 +109,10 @@ const model = defineModel<boolean>();
 const router = useRouter();
 const isAnonymizeBtnDisabled = computed(() => {
   return (
-    props.isCoinSyncing || props.isTagSyncing || Number(props.cryptoAmount) <= 0
+    props.isSyncFailed ||
+    props.isCoinSyncing ||
+    props.isTagSyncing ||
+    Number(props.cryptoAmount) <= 0
   );
 });
 

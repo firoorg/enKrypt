@@ -66,7 +66,7 @@ packages/extension/src/ui/action/views/network-activity/components/network-activ
     </div>
 
     <button
-      v-if="sparkAccount && network.name === NetworkNames.Firo"
+      v-if="network.name === NetworkNames.Firo && (sparkAccount || isSyncFailed)"
       class="btn__anonymize"
       @click="openAnonymizeFundsModal()"
     >

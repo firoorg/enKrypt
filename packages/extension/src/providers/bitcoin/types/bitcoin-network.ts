@@ -40,7 +40,9 @@ const getFormattedBalanceTotal = async ({
   const resolvePrivateBalance = privateBalanceResolvers[networkName.toUpperCase()];
   if (!resolvePrivateBalance) return '';
 
-  const privateBalance = await resolvePrivateBalance();
+  // A failed private scan must not hide the transparent account.
+  const privateBalance = await resolvePrivateBalance().catch(() => null);
+  if (privateBalance === null) return '';
   const privateBalanceFormatted = fromBase(privateBalance, decimals);
   const totalBalance = new BigNumber(publicBalance)
     .plus(privateBalanceFormatted)

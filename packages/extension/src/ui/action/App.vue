@@ -208,7 +208,13 @@ const { sparkUnusedTxDetails, isCoinFetchPending, isTagFetchPending, isSyncFaile
 
     const account = accountHeaderData.value.sparkAccount;
     if (account) {
-      account.sparkBalance.availableBalance = await calculateCurrentSparkBalance();
+      account.sparkBalance.availableBalance =
+        await calculateCurrentSparkBalance();
+    } else if (currentNetwork.value.name === NetworkNames.Firo) {
+      await loadSparkAccountInfo(
+        currentNetwork.value,
+        accountHeaderData.value.selectedAccount?.address,
+      );
     }
   });
 
