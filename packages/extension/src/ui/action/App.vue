@@ -1,5 +1,6 @@
 <template>
-  <div>
+  <a v-if="walletCleared" href="onboard.html" target="_blank">Set up wallet</a>
+  <div v-else>
     <div
       :class="['app', 'restricted-container', 'expanded']"
       v-if="isAddressRestricted.isRestricted || geoRestricted"
@@ -80,8 +81,6 @@
       <settings
         v-if="settingsShow"
         @close:popup="settingsShow = !settingsShow"
-        @action:lock="lockAction"
-        @action:reset="resettingWallet = $event"
       />
       <modal-rate v-model="isRatePopupOpen" />
       <modal-new-version
@@ -136,6 +135,7 @@ import ModalNewVersion from './views/modal-new-version/index.vue';
 import ModalRate from './views/modal-rate/index.vue';
 import Settings from './views/settings/index.vue';
 import { firoElectrum } from '@/providers/bitcoin/libs/electrum-client/electrum-client';
+import { resettingWallet, walletCleared } from '@action/composables/reset-wallet';
 import { useSynchronizeSparkState } from '@action/composables/synchronize-spark-state';
 import ModalUpdates from './views/updates/index.vue';
 import { EnkryptProviderEventMethods, ProviderName } from '@/types/provider';
@@ -190,7 +190,6 @@ const isAddressRestricted = ref<{ isRestricted: boolean; address: string }>({
 });
 
 const isLocked = computed(() => route.name === 'lock-screen');
-const resettingWallet = ref(false);
 const syncNetwork = computed(() =>
   isLocked.value || resettingWallet.value ? null : currentNetwork.value,
 );
