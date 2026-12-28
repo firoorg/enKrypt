@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import 'fake-indexeddb/auto';
+import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 
 const { areas } = vi.hoisted(() => ({
   areas: new Map<string, Map<string, unknown>>(),
@@ -51,7 +53,14 @@ vi.mock('@/libs/common/browser-storage', async () => {
 
 import SparkHistoryState from '../spark-history-state';
 import { Activity } from '@/types/activity';
-import { getSparkHistoryOptions } from '../spark-history';
+import {
+  getActiveSparkHistoryOptions,
+  getSparkHistoryOptions,
+} from '../spark-history';
+
+vi.mock('../updateAndSync/activateSparkWallet', () => ({
+  activateSparkWallet: async () => 'wallet-a',
+}));
 
 const sparkOptions = getSparkHistoryOptions('Firo');
 
@@ -88,8 +97,9 @@ const saveLegacy = (id: string, activities: Activity[]) => {
 };
 
 describe('SparkHistoryState', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     areas.clear();
+    await new IndexedDBHelper().clearData(DB_DATA_KEYS.resetId);
   });
 
   it('saves Spark history in its own storage', async () => {
@@ -434,5 +444,16 @@ describe('SparkHistoryState', () => {
 
     const [entry] = await state.getAllActivities(sparkOptions);
     expect(entry?.status).toBe('success');
+  });
+
+  it('rejects payments and scans from before a reset even if the same wallet returns', async () => {
+    const state = new SparkHistoryState();
+    const old = await getActiveSparkHistoryOptions('Firo');
+    await new IndexedDBHelper().resetDB();
+    const restored = await getActiveSparkHistoryOptions('Firo');
+    await state.addActivities([makeActivity('old-send')], old);
+    await state.upsertSyncedActivities([makeActivity('old-scan')], {}, old);
+    await state.addActivities([makeActivity('new')], restored);
+    expect(hashes(await state.getAllActivities(restored))).toEqual(['new']);
   });
 });

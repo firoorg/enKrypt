@@ -143,7 +143,10 @@ import { isFiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet
 import { hasSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
 import SparkUnlockDialog from './components/spark-unlock-dialog.vue';
 import { walletCleared } from '@action/composables/reset-wallet';
-import { getSparkHistoryOptions } from '@/libs/utils/spark-history';
+import {
+  getSparkHistoryOptions,
+  getSparkResetId,
+} from '@/libs/utils/spark-history';
 
 const emits = defineEmits<{
   (e: 'update:spark-state-changed', network: BaseNetwork): void;
@@ -367,6 +370,7 @@ const sendAction = async () => {
     const sparkOptions = getSparkHistoryOptions(
       network.value.name,
       built.walletId,
+      await getSparkResetId(),
     );
 
     const api = (await network.value.api()) as unknown as FiroAPI;

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import 'fake-indexeddb/auto';
 
 const { areas, multiGetTransactionByTxid } = vi.hoisted(() => ({
   areas: new Map<string, Map<string, unknown>>(),

@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue';
 import KeyRingBase from '@/libs/keyring/keyring';
 import openOnboard from '@/libs/utils/open-onboard';
+import { withSparkHistoryLock } from '@/libs/utils/spark-history';
 
 // Both reset dialogs can be opened over an active Firo account.
 export const resettingWallet = ref(false);
@@ -26,7 +27,7 @@ export const useResetWallet = () => {
     resettingWallet.value = true;
     resetFailed.value = false;
     try {
-      await new KeyRingBase().reset();
+      await withSparkHistoryLock(() => new KeyRingBase().reset());
     } catch {
       resettingWallet.value = false;
       resetFailed.value = true;

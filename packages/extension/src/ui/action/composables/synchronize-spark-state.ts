@@ -9,10 +9,15 @@ import {
 import { handleFiroSecretsError } from '@action/utils/firo-secrets-guard';
 import { loadSparkWallet } from '@/libs/utils/updateAndSync/activateSparkWallet';
 import { getSparkAddresses } from '@/libs/spark-handler/getSparkAddresses';
+import {
+  getSparkHistoryOptions,
+  type SparkHistoryOptions,
+} from '@/libs/utils/spark-history';
 
 export type SparkHistorySnapshot = {
   coins: SyncedSparkCoin[];
   ownedAddresses: Set<string>;
+  history: SparkHistoryOptions;
 };
 
 export const useSynchronizeSparkState = (
@@ -89,7 +94,11 @@ export const useSynchronizeSparkState = (
           if (controller.signal.aborted) return;
           await onBalanceCalculated?.();
           if (controller.signal.aborted) return;
-          sparkUnusedTxDetails.value = { coins, ownedAddresses };
+          sparkUnusedTxDetails.value = {
+            coins,
+            ownedAddresses,
+            history: getSparkHistoryOptions(name, walletId, resetId),
+          };
           isTagFetchPending.value = false;
           isSyncFailed.value = false;
         },

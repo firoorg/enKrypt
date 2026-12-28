@@ -1,9 +1,13 @@
 import { PENDING_SPENT_TTL_MS } from '@/libs/spark-handler/constants';
 import BrowserStorage from '@/libs/common/browser-storage';
-import { ActivityOptions } from '@/libs/activity-state/types';
 import { Activity, ActivityStatus, ActivityType } from '@/types/activity';
 import { InternalStorageNamespace } from '@/types/provider';
-import { getSparkHistoryOptions } from './spark-history';
+import {
+  getSparkHistoryOptions,
+  getSparkResetId,
+  withSparkHistoryLock,
+  type SparkHistoryOptions,
+} from './spark-history';
 
 const STORAGE_KEY = 'activity';
 const SYNCED_STORAGE_KEY = 'synced';
@@ -31,8 +35,13 @@ const recentActivities = (rows: SparkActivity[]) => {
 
 // Storage replaces the entire namespace, so all action tabs and wallets
 // must serialize their read-modify-write operations on the same lock.
-const withHistoryLock = (write: () => Promise<void>) =>
-  navigator.locks.request('enkrypt-spark-history', write);
+const writeHistory = (
+  options: SparkHistoryOptions,
+  write: () => Promise<void>,
+) =>
+  withSparkHistoryLock(async () => {
+    if (options.resetId === (await getSparkResetId())) await write();
+  });
 
 /**
  * Private (Spark) history, kept in its own storage instead of the shared
@@ -53,15 +62,15 @@ class SparkHistoryState {
     );
   }
 
-  getActivityId(options: ActivityOptions) {
+  getActivityId(options: SparkHistoryOptions) {
     return `${options.address.toLowerCase()}-${options.network}`;
   }
 
   async addActivities(
     activity: Activity[],
-    options: ActivityOptions,
+    options: SparkHistoryOptions,
   ): Promise<void> {
-    return withHistoryLock(async () => {
+    return writeHistory(options, async () => {
       const activities = await this.getAllActivities(options);
       // A sync later reports the same tx with less detail ("Hidden" address,
       // coin value); keep what the send page saved and take only the status.
@@ -85,7 +94,7 @@ class SparkHistoryState {
   // Copy those rows without deleting the original or replacing newer sends.
   async importLegacySends(
     address: string,
-    options: ActivityOptions,
+    options: SparkHistoryOptions,
   ): Promise<void> {
     const id = this.getActivityId({ ...options, address });
     const legacy: Record<string, Activity[]> | null =
@@ -112,7 +121,7 @@ class SparkHistoryState {
     }
     if (!sends.length) return;
 
-    return withHistoryLock(async () => {
+    return writeHistory(options, async () => {
       const activities = await this.getAllActivities(options);
       const synced = await this.getSyncedSignatures(options);
       let changed = false;
@@ -154,12 +163,12 @@ class SparkHistoryState {
   async upsertSyncedActivities(
     activity: Activity[],
     signatures: Record<string, string>,
-    options: ActivityOptions,
+    options: SparkHistoryOptions,
     detached: ReadonlySet<string> = new Set(),
     selfSends: ReadonlySet<string> = new Set(),
     detailsOnly = false,
   ): Promise<void> {
-    return withHistoryLock(async () => {
+    return writeHistory(options, async () => {
       const [saved, synced] = await Promise.all([
         this.getAllActivities(options),
         this.getSyncedSignatures(options),
@@ -238,23 +247,23 @@ class SparkHistoryState {
 
   // Coin signature of each row the sync rebuilt, keyed by tx hash.
   async getSyncedSignatures(
-    options: ActivityOptions,
+    options: SparkHistoryOptions,
   ): Promise<Record<string, string>> {
     const saved: Record<string, Record<string, string>> | null =
       await this.#storage.get(this.#getSyncedId(options));
     return saved?.[SYNCED_STORAGE_KEY] ?? {};
   }
 
-  #getSyncedId(options: ActivityOptions) {
+  #getSyncedId(options: SparkHistoryOptions) {
     return `${this.getActivityId(options)}-synced`;
   }
 
   async updateActivity(
     activity: Activity,
-    options: ActivityOptions,
+    options: SparkHistoryOptions,
   ): Promise<void> {
     if (!activity.transactionHash) return;
-    return withHistoryLock(async () => {
+    return writeHistory(options, async () => {
       const activities = await this.getAllActivities(options);
       const updated = activities.map(act =>
         act.transactionHash === activity.transactionHash ? activity : act,
@@ -265,7 +274,9 @@ class SparkHistoryState {
 
   /** Falls back to the shared ActivityState storage, where older versions
    * kept this list, until the first write here copies it over. */
-  async getAllActivities(options: ActivityOptions): Promise<SparkActivity[]> {
+  async getAllActivities(
+    options: SparkHistoryOptions,
+  ): Promise<SparkActivity[]> {
     const id = this.getActivityId(options);
     const saved: Record<string, Activity[]> | null =
       (await this.#storage.get(id)) ?? (await this.#legacyStorage.get(id));
@@ -274,7 +285,7 @@ class SparkHistoryState {
 
   async #setActivities(
     activities: Activity[],
-    options: ActivityOptions,
+    options: SparkHistoryOptions,
   ): Promise<void> {
     await this.#storage.set(this.getActivityId(options), {
       [STORAGE_KEY]: activities,

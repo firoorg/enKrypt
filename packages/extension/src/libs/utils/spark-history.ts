@@ -1,7 +1,18 @@
 import { ActivityOptions } from '@/libs/activity-state/types';
+import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 import { activateSparkWallet } from './updateAndSync/activateSparkWallet';
 
 export const SPARK_HISTORY_ADDRESS = 'spark-history';
+
+export type SparkHistoryOptions = ActivityOptions & { resetId?: string };
+
+export const getSparkResetId = () =>
+  new IndexedDBHelper().readData<string | undefined>(DB_DATA_KEYS.resetId);
+
+// Reset clears the entire storage namespace. Wait for any active writer and
+// keep queued replies out until the reset ID has changed and deletion is done.
+export const withSparkHistoryLock = (run: () => Promise<void>) =>
+  navigator.locks.request('enkrypt-spark-history', run);
 
 export const isSparkHistoryOptions = (options: ActivityOptions): boolean =>
   options.address === SPARK_HISTORY_ADDRESS ||
@@ -16,12 +27,16 @@ export const isSparkHistoryOptions = (options: ActivityOptions): boolean =>
 export const getSparkHistoryOptions = (
   network: string,
   walletId?: string,
-): ActivityOptions => ({
+  resetId?: string,
+): SparkHistoryOptions => ({
   address: walletId
     ? SPARK_HISTORY_ADDRESS + ':' + walletId
     : SPARK_HISTORY_ADDRESS,
   network,
+  resetId,
 });
 
-export const getActiveSparkHistoryOptions = async (network: string) =>
-  getSparkHistoryOptions(network, await activateSparkWallet());
+export const getActiveSparkHistoryOptions = async (network: string) => {
+  const resetId = await getSparkResetId();
+  return getSparkHistoryOptions(network, await activateSparkWallet(), resetId);
+};

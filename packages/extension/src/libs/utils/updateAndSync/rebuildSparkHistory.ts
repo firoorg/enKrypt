@@ -1,13 +1,15 @@
 import BigNumber from 'bignumber.js';
 import { createAsyncLock } from '@/libs/utils/async-mutex';
-import type { ActivityOptions } from '@/libs/activity-state/types';
 import { FullTransactionModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { firoElectrum } from '@/providers/bitcoin/libs/electrum-client/electrum-client';
 import { base64ToReversedHex } from '@/libs/spark-handler/utils';
 import SparkHistoryState, {
   MAX_SPARK_ACTIVITIES,
 } from '@/libs/utils/spark-history-state';
-import { getActiveSparkHistoryOptions } from '@/libs/utils/spark-history';
+import {
+  getActiveSparkHistoryOptions,
+  type SparkHistoryOptions,
+} from '@/libs/utils/spark-history';
 import { SyncedSparkCoin } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
 import { Activity, ActivityStatus, ActivityType } from '@/types/activity';
 import { BaseNetwork } from '@/types/base-network';
@@ -26,6 +28,7 @@ type RebuildSparkHistoryOptions = {
   sparkAddress?: string;
   fetchDetails?: boolean;
   ownedAddresses?: ReadonlySet<string>;
+  history?: SparkHistoryOptions;
 };
 
 export const HIDDEN_SPARK_ADDRESS = 'Hidden';
@@ -194,7 +197,7 @@ const runRebuild = async (
     fetchDetails = false,
     ownedAddresses,
   }: RebuildSparkHistoryOptions,
-  options: ActivityOptions,
+  options: SparkHistoryOptions,
 ): Promise<boolean> => {
   const entries = classifySparkHistory(coins);
   if (coins.length && !entries.length) return true;
@@ -292,6 +295,8 @@ export const rebuildSparkHistory = async (
   options: RebuildSparkHistoryOptions,
 ) => {
   // Pin the destination before waiting for an earlier rebuild to finish.
-  const history = await getActiveSparkHistoryOptions(options.network.name);
+  const history =
+    options.history ??
+    (await getActiveSparkHistoryOptions(options.network.name));
   return rebuildLock.run(() => runRebuild(options, history));
 };

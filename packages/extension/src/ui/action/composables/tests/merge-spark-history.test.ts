@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import 'fake-indexeddb/auto';
 import { nextTick, ref } from 'vue';
 import { NetworkNames } from '@enkryptcom/types';
 
@@ -31,7 +32,7 @@ const shownRow = {
 
 const settle = async () => {
   await nextTick();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await vi.waitFor(() => expect(getAllActivities).toHaveBeenCalled());
 };
 
 describe('useMergeSparkHistory', () => {
