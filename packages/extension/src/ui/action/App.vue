@@ -103,6 +103,7 @@
 import DomainState from '@/libs/domain-state';
 import PublicKeyRing from '@/libs/keyring/public-keyring';
 import { sendToBackgroundFromAction } from '@/libs/messenger/extension';
+import { lockBackgroundKeyring } from '@/libs/messenger/internal-messenger';
 import { BuyEventType, NetworkChangeEvents } from '@/libs/metrics/types';
 import RateState from '@/libs/rate-state';
 import {
@@ -614,11 +615,7 @@ const isLocked = computed(() => {
  * ------------------- */
 
 const lockAction = async () => {
-  sendToBackgroundFromAction({
-    message: JSON.stringify({ method: InternalMethods.lock }),
-    provider: currentNetwork.value.provider,
-    tabId: await domainState.getCurrentTabId(),
-  });
+  await lockBackgroundKeyring();
   router.push({ name: 'lock-screen' });
 };
 </script>
