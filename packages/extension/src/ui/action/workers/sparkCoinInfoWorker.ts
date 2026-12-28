@@ -1,6 +1,6 @@
 import { getSparkCoinInfo } from '@/libs/spark-handler/getSparkCoinInfo';
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
-import { wasmWorkerInstance } from '@/libs/utils/wasm-worker-loader';
+import { wasmInstance } from '@/libs/utils/wasm-loader';
 import {
   getIncomingViewKey,
   getSpendKeyObj,
@@ -84,7 +84,7 @@ addEventListener(
 );
 
 async function synchronizeCoins(seed: Buffer) {
-  const Module = await wasmWorkerInstance.getInstance();
+  const Module = await wasmInstance.getInstance();
 
   const spendKeyObj = await getSpendKeyObj(Module, seed);
 

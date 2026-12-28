@@ -32,7 +32,7 @@ declare global {
 }
 
 async function loadWasm(): Promise<WasmModule> {
-  // initSpark fetches and compiles the 9.9MB spark.wasm; it must only run
+  // initSpark fetches and compiles spark.wasm; it must only run
   // when a Spark operation actually needs it, not on every popup open.
   const wasmModule = await initSpark();
 
