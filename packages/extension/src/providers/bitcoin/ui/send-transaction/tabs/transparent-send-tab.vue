@@ -112,7 +112,7 @@
         "
         :native-symbol="network.name"
         :price="selectedAsset.price || '0'"
-        :is-balance-zero="nativeBalance.isZero()"
+        :is-balance-zero="UTXOBalance.isZero()"
         :native-value="
           fromBase(
             nativeBalanceAfterTransaction.abs().toString(),
@@ -273,7 +273,7 @@ const nativeBalanceAfterTransaction = computed(() => {
     selectedAsset.value &&
     isValidDecimals(sendAmount.value, selectedAsset.value.decimals!)
   ) {
-    return nativeBalance.value.sub(
+    return UTXOBalance.value.sub(
       toBN(toBase(sendAmount.value ?? '0', selectedAsset.value.decimals!)).add(
         toBN(
           toBase(
@@ -432,13 +432,9 @@ const UTXOBalance = computed(() => {
   return toBN(accountUTXOs.value.reduce((a, c) => a + c.value, 0));
 });
 
-const nativeBalance = computed(() => {
-  return toBN(selectedAsset.value.balance || '0');
-});
-
 const assetMaxValue = computed(() => {
   return fromBase(
-    nativeBalance.value
+    UTXOBalance.value
       .sub(
         toBN(
           toBase(
@@ -610,6 +606,7 @@ const sendAction = async () => {
     });
   }
   const remainder = UTXOBalance.value.sub(toAmount).sub(currentFee);
+  if (props.isSendToken && remainder.isNeg()) return;
   if (remainder.gtn(0)) {
     txInfo.outputs.push({
       address: props.network.displayAddress(addressFrom.value),
