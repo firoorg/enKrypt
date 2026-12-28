@@ -159,6 +159,7 @@ watch(
   spendableBalance,
   balance => {
     availableAsset.value.balance = balance;
+    if (isMaxSelected.value) setMaxValue();
   },
   { immediate: true },
 );

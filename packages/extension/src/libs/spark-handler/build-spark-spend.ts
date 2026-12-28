@@ -149,9 +149,9 @@ type CreateSparkSpendParams = {
   to: string;
   isSparkTransaction: boolean;
   requestedAmount: number;
-  feeFromAmount: boolean;
   extraCoins: number;
-  useAllCoins: boolean;
+  /** Balance shown when Max was submitted, before reserving any fee. */
+  maxBalance?: number;
   /** Spend all coins and reserve the stored fee estimate; the leftover
    * returns as change. Throws FeeEstimateError when that does not work. */
   useFeeEstimate?: boolean;
@@ -188,9 +188,8 @@ async function createSparkSpend({
   to,
   isSparkTransaction,
   requestedAmount,
-  feeFromAmount,
   extraCoins,
-  useAllCoins,
+  maxBalance,
   useFeeEstimate = false,
   onProgress,
 }: CreateSparkSpendParams): Promise<SendFromSparkAddressResult> {
@@ -419,14 +418,16 @@ async function createSparkSpend({
 
     await Promise.allSettled(coinMetaPromiseList);
 
+    const useAllCoins = maxBalance !== undefined;
+    const feeFromAmount = useAllCoins && isSparkTransaction;
     const selectedSpendCoins = selectSpendCoins(
       spendCoinList,
       requestedAmount,
       {
         needsFeeSlack: !feeFromAmount,
         extraCoins,
-        useAllCoins: useAllCoins || useFeeEstimate,
-        sweepDust: !feeFromAmount && !useAllCoins && !useFeeEstimate,
+        useAllCoins,
+        sweepDust: !useAllCoins,
       },
     );
 
@@ -434,6 +435,11 @@ async function createSparkSpend({
       (total, coin) => total + coin.value,
       0,
     );
+
+    // Recheck on every attempt, including the rebuild after a fee probe.
+    if (useAllCoins && selectedSpendAmount !== maxBalance) {
+      throw new Error('Spark balance changed. Go back and select Max again.');
+    }
 
     const spendStats = await readSpendStats(db);
 
@@ -870,6 +876,7 @@ export async function buildSparkSpend(
     networkInfo,
     to,
     isSparkTransaction,
+    maxBalance: isMax ? requestedAmount : undefined,
     onProgress,
   };
 
@@ -881,9 +888,7 @@ export async function buildSparkSpend(
       return await createSparkSpend({
         ...baseParams,
         requestedAmount,
-        feeFromAmount: false,
         extraCoins: 0,
-        useAllCoins: true,
         useFeeEstimate: true,
       });
     } catch (error) {
@@ -896,21 +901,15 @@ export async function buildSparkSpend(
       requestedAmount:
         requestedAmount -
         Math.min(MAX_PROBE_RESERVE, Math.floor(requestedAmount / 2)),
-      feeFromAmount: false,
-      useAllCoins: true,
     });
     return createSparkSpendWithFeeRetry({
       ...baseParams,
       requestedAmount: requestedAmount - probe.fee - MAX_TRANSPARENT_MARGIN,
-      feeFromAmount: false,
-      useAllCoins: true,
     });
   }
 
   return createSparkSpendWithFeeRetry({
     ...baseParams,
     requestedAmount,
-    feeFromAmount: isMax && isSparkTransaction,
-    useAllCoins: false,
   });
 }
