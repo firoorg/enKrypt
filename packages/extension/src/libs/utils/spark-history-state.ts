@@ -8,6 +8,14 @@ import { getSparkHistoryOptions } from './spark-history';
 const STORAGE_KEY = 'activity';
 const SYNCED_STORAGE_KEY = 'synced';
 const MAX_SPARK_ACTIVITIES = 500;
+
+// Keep unknown block times hidden. Order undated rows locally so new receipts
+// survive the history limit even when older rows have known block times.
+type SparkActivity = Activity & { sparkSeenAt?: number };
+type ActivityTime = Pick<SparkActivity, 'timestamp' | 'sparkSeenAt'>;
+export const newestFirst = (a: ActivityTime, b: ActivityTime) =>
+  (b.timestamp || b.sparkSeenAt || 0) - (a.timestamp || a.sparkSeenAt || 0);
+
 // Every write reads the whole list and saves it back; run them one at a time
 // so a sync saving its rows cannot drop a send saved a moment earlier.
 const sparkHistoryWriteLock = createAsyncLock();
@@ -52,9 +60,7 @@ class SparkHistoryState {
         existing.status = newAct.status;
         return false;
       });
-      const combined = activities
-        .concat(newActivities)
-        .sort((a, b) => b.timestamp - a.timestamp);
+      const combined = activities.concat(newActivities).sort(newestFirst);
       await this.#setActivities(
         combined.slice(0, MAX_SPARK_ACTIVITIES),
         options,
@@ -124,7 +130,7 @@ class SparkHistoryState {
         changed = true;
       }
       if (!changed) return;
-      activities.sort((a, b) => b.timestamp - a.timestamp);
+      activities.sort(newestFirst);
       await this.#setActivities(
         activities.slice(0, MAX_SPARK_ACTIVITIES),
         options,
@@ -150,11 +156,15 @@ class SparkHistoryState {
         activities.map((act, idx) => [act.transactionHash, idx]),
       );
       const added: Activity[] = [];
+      const seenAt = Date.now();
 
-      activity.forEach(newAct => {
+      activity.forEach((newAct: SparkActivity) => {
         const hash = newAct.transactionHash;
         const idx = indexByHash.get(hash);
         const existing = idx === undefined ? undefined : activities[idx];
+        if (!newAct.timestamp) {
+          newAct = { ...newAct, sparkSeenAt: existing?.sparkSeenAt ?? seenAt };
+        }
         if (!existing || idx === undefined) {
           added.push(newAct);
           synced[hash] = signatures[hash] ?? '';
@@ -176,9 +186,9 @@ class SparkHistoryState {
         synced[hash] = signatures[hash] ?? '';
       });
 
-      const combined = activities
-        .concat(added)
-        .sort((a, b) => b.timestamp - a.timestamp)
+      const combined = added
+        .concat(activities)
+        .sort(newestFirst)
         .slice(0, MAX_SPARK_ACTIVITIES);
 
       await this.#setActivities(combined, options);
@@ -220,7 +230,7 @@ class SparkHistoryState {
 
   /** Falls back to the shared ActivityState storage, where older versions
    * kept this list, until the first write here copies it over. */
-  async getAllActivities(options: ActivityOptions): Promise<Activity[]> {
+  async getAllActivities(options: ActivityOptions): Promise<SparkActivity[]> {
     const id = this.getActivityId(options);
     const saved: Record<string, Activity[]> | null =
       (await this.#storage.get(id)) ?? (await this.#legacyStorage.get(id));

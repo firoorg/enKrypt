@@ -109,7 +109,9 @@ import {
 import { ActivityOptions } from '@/libs/activity-state/types';
 import { ProviderName } from '@/types/provider';
 import ActivityState from '@/libs/activity-state';
-import SparkHistoryState from '@/libs/utils/spark-history-state';
+import SparkHistoryState, {
+  newestFirst,
+} from '@/libs/utils/spark-history-state';
 import { useMergeSparkHistory } from '@action/composables/merge-spark-history';
 import Swap, {
   SupportedNetworkName,
@@ -412,7 +414,7 @@ const withFiroWalletHistory = async (all: Activity[]): Promise<Activity[]> => {
         ? { ...act, from: HIDDEN_SPARK_ADDRESS }
         : act,
     )
-    .sort((a, b) => b.timestamp - a.timestamp);
+    .sort(newestFirst);
 };
 
 const { isSparkActivity, startActivityLoad, finishActivityLoad } =
@@ -426,9 +428,7 @@ const { isSparkActivity, startActivityLoad, finishActivityLoad } =
       forceUpdateVal.value++;
     },
     addActivities: added => {
-      activities.value = [...activities.value, ...added].sort(
-        (a, b) => b.timestamp - a.timestamp,
-      );
+      activities.value = [...added, ...activities.value].sort(newestFirst);
       isNoActivity.value = false;
     },
     activitySources,

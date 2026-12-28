@@ -489,6 +489,35 @@ describe('rebuildSparkHistory', () => {
     ]);
   });
 
+  it.each([false, true])(
+    'keeps a new undated receipt when 500 rows already exist (dated %s)',
+    async dated => {
+      const many = Array.from({ length: 500 }, (_, idx) =>
+        makeCoin(1000, txid(idx + 1)),
+      );
+      await rebuildSparkHistory({ coins: many, network, fetchDetails: dated });
+      multiGetTransactionByTxid.mockClear();
+      many.push(makeCoin(1234, txid(501)));
+      await rebuildSparkHistory({ coins: many, network });
+      const rows = await getRows();
+      expect(rows).toHaveLength(500);
+      expect(rows[0]).toMatchObject({
+        transactionHash: txid(501),
+        timestamp: 0,
+      });
+      expect(multiGetTransactionByTxid).not.toHaveBeenCalled();
+
+      await rebuildSparkHistory({ coins: many, network, fetchDetails: true });
+      expect(multiGetTransactionByTxid).toHaveBeenCalledWith(
+        expect.arrayContaining([txid(501)]),
+      );
+      expect(
+        (await getRows()).find(row => row.transactionHash === txid(501))
+          ?.timestamp,
+      ).toBeGreaterThan(0);
+    },
+  );
+
   it('does not fetch rows pushed out by the 500 entry limit again', async () => {
     const many = Array.from({ length: 502 }, (_, idx) =>
       makeCoin(1000, txid(idx + 1)),
