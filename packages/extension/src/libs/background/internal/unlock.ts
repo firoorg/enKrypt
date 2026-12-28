@@ -18,7 +18,12 @@ const unlock = (
     .unlock(password)
     .then(async () => {
       if (initNewAccounts) {
-        await initAccounts(keyring);
+        try {
+          await initAccounts(keyring);
+        } catch (error) {
+          keyring.lock();
+          throw error;
+        }
       }
       return {
         result: JSON.stringify(true),
