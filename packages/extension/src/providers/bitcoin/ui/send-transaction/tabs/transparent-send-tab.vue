@@ -30,15 +30,14 @@
         @update:input-address="inputAddressTo"
         @toggle:show-contacts="toggleSelectContactTo"
       />
-      <!--    <send-address-input-->
-      <!--      v-if="network.name !== NetworkNames.Firo"-->
-      <!--      ref="addressInputTo"-->
-      <!--      title="To address"-->
-      <!--      :value="addressTo"-->
-      <!--      :network="network as BitcoinNetwork"-->
-      <!--      @update:input-address="inputAddressTo"-->
-      <!--      @toggle:show-contacts="toggleSelectContactTo"-->
-      <!--    />-->
+      <send-address-input
+        v-else
+        ref="addressInputTo"
+        :value="addressTo"
+        :network="network as BitcoinNetwork"
+        @update:input-address="inputAddressTo"
+        @toggle:show-contacts="toggleSelectContactTo"
+      />
 
       <send-contacts-list
         :show-accounts="isOpenSelectContactTo"
@@ -367,10 +366,8 @@ const sendButtonTitle = computed(() => {
 
 const isSparkAddressTo = ref<boolean>(false);
 watch(addressTo, async newAddress => {
-  if (!newAddress) {
-    isSparkAddressTo.value = false;
-    return;
-  }
+  isSparkAddressTo.value = false;
+  if (!newAddress || props.network.name !== NetworkNames.Firo) return;
   const valid = await isSparkAddress(newAddress);
   if (addressTo.value === newAddress) isSparkAddressTo.value = valid;
 });
