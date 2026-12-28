@@ -352,6 +352,25 @@ describe('SparkHistoryState', () => {
       ).toEqual(['send', 'sync']);
     });
 
+    it('keeps a recent pending recipient during a catch-up scan, without pinning stale sends', async () => {
+      const state = new SparkHistoryState();
+      await state.addActivities(
+        [
+          makeActivity('pending', Date.now() - 5000),
+          makeActivity('stale', 1000),
+        ],
+        sparkOptions,
+      );
+      const rows = Array.from({ length: 500 }, (_, i) =>
+        synced('receipt-' + i, '1', 0),
+      );
+      await state.upsertSyncedActivities(rows, {}, sparkOptions);
+      const kept = await state.getAllActivities(sparkOptions);
+      expect(kept).toHaveLength(500);
+      expect(hashes(kept)).toContain('pending');
+      expect(hashes(kept)).not.toContain('stale');
+    });
+
     it('keeps the newest 500 entries and remembers the dropped ones', async () => {
       const state = new SparkHistoryState();
       const many = Array.from({ length: 502 }, (_, idx) =>

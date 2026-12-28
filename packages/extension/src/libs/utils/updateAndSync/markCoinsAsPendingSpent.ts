@@ -1,3 +1,4 @@
+import { PENDING_SPENT_TTL_MS } from '@/libs/spark-handler/constants';
 import type { PreparedSparkSpend } from '@/libs/spark-handler';
 import type { MyCoinModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
@@ -7,8 +8,6 @@ export type PendingSpentCoinTag = {
   txid: string;
   timestamp: number;
 };
-
-export const PENDING_SPENT_TTL_MS = 60 * 60 * 1000;
 
 const db = new IndexedDBHelper();
 

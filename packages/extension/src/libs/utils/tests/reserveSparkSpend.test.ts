@@ -1,10 +1,10 @@
 // @vitest-environment node
 import 'fake-indexeddb/auto';
 import { beforeEach, expect, it } from 'vitest';
+import { PENDING_SPENT_TTL_MS } from '@/libs/spark-handler/constants';
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 import {
   getActivePendingSpentTags,
-  PENDING_SPENT_TTL_MS,
   reconcilePendingSpentTags,
   reserveSparkSpend,
 } from '../updateAndSync/markCoinsAsPendingSpent';

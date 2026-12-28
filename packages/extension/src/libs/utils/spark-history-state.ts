@@ -1,3 +1,4 @@
+import { PENDING_SPENT_TTL_MS } from '@/libs/spark-handler/constants';
 import BrowserStorage from '@/libs/common/browser-storage';
 import { ActivityOptions } from '@/libs/activity-state/types';
 import { createAsyncLock } from '@/libs/utils/async-mutex';
@@ -15,6 +16,19 @@ type SparkActivity = Activity & { sparkSeenAt?: number };
 type ActivityTime = Pick<SparkActivity, 'timestamp' | 'sparkSeenAt'>;
 export const newestFirst = (a: ActivityTime, b: ActivityTime) =>
   (b.timestamp || b.sparkSeenAt || 0) - (a.timestamp || a.sparkSeenAt || 0);
+
+const recentActivities = (rows: SparkActivity[]) => {
+  if (rows.length <= MAX_SPARK_ACTIVITIES) return rows.sort(newestFirst);
+  // The first scan can discover hundreds of undated receipts at once. Keep
+  // pending sends while their inputs are reserved, then apply normal ordering.
+  const cutoff = Date.now() - PENDING_SPENT_TTL_MS;
+  const pending = (row: SparkActivity) =>
+    Number(row.status === ActivityStatus.pending && row.timestamp > cutoff);
+  return rows
+    .sort((a, b) => pending(b) - pending(a) || newestFirst(a, b))
+    .slice(0, MAX_SPARK_ACTIVITIES)
+    .sort(newestFirst);
+};
 
 // Every write reads the whole list and saves it back; run them one at a time
 // so a sync saving its rows cannot drop a send saved a moment earlier.
@@ -60,9 +74,8 @@ class SparkHistoryState {
         existing.status = newAct.status;
         return false;
       });
-      const combined = activities.concat(newActivities).sort(newestFirst);
       await this.#setActivities(
-        combined.slice(0, MAX_SPARK_ACTIVITIES),
+        recentActivities(activities.concat(newActivities)),
         options,
       );
     });
@@ -130,11 +143,7 @@ class SparkHistoryState {
         changed = true;
       }
       if (!changed) return;
-      activities.sort(newestFirst);
-      await this.#setActivities(
-        activities.slice(0, MAX_SPARK_ACTIVITIES),
-        options,
-      );
+      await this.#setActivities(recentActivities(activities), options);
       await this.#storage.set(this.#getSyncedId(options), {
         [SYNCED_STORAGE_KEY]: synced,
       });
@@ -207,12 +216,10 @@ class SparkHistoryState {
         synced[hash] = signatures[hash] ?? '';
       });
 
-      const combined = added
-        .concat(activities)
-        .sort(newestFirst)
-        .slice(0, MAX_SPARK_ACTIVITIES);
-
-      await this.#setActivities(combined, options);
+      await this.#setActivities(
+        recentActivities(added.concat(activities)),
+        options,
+      );
       // Kept under its own key: the other writes save only the rows and
       // would drop it. Rows past the 500 limit keep their entry, so the next
       // sync does not fetch them again just to drop them.
