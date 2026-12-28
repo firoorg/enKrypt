@@ -1,9 +1,9 @@
-import PublicKeyRing from '@/libs/keyring/public-keyring';
+import type { InjectedProvider as EthereumProvider } from '../providers/ethereum/types';
+import type { InjectedProvider as PolkadotProvider } from '@/providers/polkadot/types';
 import type { InjectedProvider as BitcoinProvider } from '@/providers/bitcoin/types';
 import type { InjectedProvider as KadenaProvider } from '@/providers/kadena/types';
-import type { InjectedProvider as PolkadotProvider } from '@/providers/polkadot/types';
 import type { InjectedProvider as SolanaProvider } from '@/providers/solana/types';
-import type { InjectedProvider as EthereumProvider } from '../providers/ethereum/types';
+import EventEmitter from 'eventemitter3';
 import {
   MiddlewareFunction,
   NetworkNames,
@@ -11,8 +11,8 @@ import {
   RPCRequestType,
   SignerType,
 } from '@enkryptcom/types';
-import EventEmitter from 'eventemitter3';
 import { RouteRecordRaw } from 'vue-router';
+import PublicKeyRing from '@/libs/keyring/public-keyring';
 import { RoutesType } from './ui';
 import { NFTCollection } from './nft';
 import { BaseNetwork } from './base-network';
@@ -20,10 +20,10 @@ import { BaseToken } from './base-token';
 import {
   BTCRawInfo,
   EthereumRawInfo,
+  SubscanExtrinsicInfo,
   KadenaRawInfo,
   SOLRawInfo,
   MassaRawInfo,
-  SubscanExtrinsicInfo,
 } from './activity';
 
 export enum ProviderName {
@@ -164,10 +164,10 @@ export type handleOutgoingMessage = (
   message: string,
 ) => Promise<any>;
 export {
-  BitcoinProvider,
   EthereumProvider,
-  KadenaProvider,
   PolkadotProvider,
+  BitcoinProvider,
+  KadenaProvider,
   SolanaProvider,
 };
 export type Provider =
