@@ -190,10 +190,7 @@ import { computed, onMounted, PropType, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { toBN } from 'web3-utils';
 import Browser from 'webextension-polyfill';
-import {
-  calculateMintSize,
-  calculateSizeBasedOnType,
-} from '../../libs/tx-size';
+import { calculateSizeBasedOnType, estimateMintFee } from '../../libs/tx-size';
 import { VerifyTransactionParams } from '../../types';
 import SendAddressInput from '../components/send-address-input.vue';
 import SendSparkAddressInput from '../components/send-spark-address-input.vue';
@@ -293,9 +290,23 @@ const nativeBalanceAfterTransaction = computed(() => {
   return toBN(0);
 });
 
+const typedMintAmount = computed(() => {
+  if (!isSparkAddressTo.value || isMaxSelected.value) return;
+  const value = new BigNumber(sendAmount.value).shiftedBy(
+    props.network.decimals,
+  );
+  return value.isInteger() ? value.toNumber() : 0;
+});
+
 const calculateTransactionFees = () => {
-  const byteSize = isSparkAddressTo.value
-    ? calculateMintSize(accountUTXOs.value.length, isMaxSelected.value)
+  const sizeOrFee = isSparkAddressTo.value
+    ? estimateMintFee(
+        accountUTXOs.value.length,
+        typedMintAmount.value === undefined
+          ? 0
+          : UTXOBalance.value.toNumber() - typedMintAmount.value,
+        Number(toBase(props.network.dust.toString(), props.network.decimals)),
+      )
     : Math.ceil(
         calculateSizeBasedOnType(
           accountUTXOs.value.length + (props.isSendToken ? 0 : 1),
@@ -306,7 +317,7 @@ const calculateTransactionFees = () => {
   const nativeVal = selectedAsset.value.price || '0';
   return getGasCostValues(
     props.network as BitcoinNetwork,
-    byteSize,
+    sizeOrFee,
     nativeVal,
     props.network.decimals,
     props.network.currencyName,
@@ -349,7 +360,7 @@ const setTransactionFees = () => {
 };
 
 watch(
-  () => (isSparkAddressTo.value ? isMaxSelected.value : null),
+  [isSparkAddressTo, typedMintAmount],
   setTransactionFees,
 );
 

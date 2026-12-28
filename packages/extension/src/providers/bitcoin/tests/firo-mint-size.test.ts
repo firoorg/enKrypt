@@ -4,13 +4,13 @@ import { networks, payments } from 'bitcoinjs-lib';
 import { describe, expect, it, vi } from 'vitest';
 import initSpark from '@/libs/utils/wasmModule/spark.js';
 import { prepareMint } from '@/libs/spark-handler/prepareMint';
-import { calculateMintSize } from '../ui/libs/tx-size';
+import { estimateMintFee } from '../ui/libs/tx-size';
 
 vi.mock('../types/bitcoin-network', () => ({}));
 vi.mock('../libs/firo-wallet/base-firo-wallet', () => ({}));
 
 describe('Firo mint fee estimate', () => {
-  it('matches confirmation with the bundled WASM for Economy Max and regular sends', async () => {
+  it('matches confirmation for Max, change and sub-dust remainders', async () => {
     const wasmModule = await initSpark({
       wasmBinary: readFileSync(
         new URL('../../../libs/utils/wasmModule/spark.wasm', import.meta.url),
@@ -24,22 +24,32 @@ describe('Firo mint fee estimate', () => {
     const spendableUtxos = [
       { txid: 'aa'.repeat(32), vout: 0, satoshis: 100000, address },
     ];
-    for (const isMax of [true, false]) {
-      const feeRate = isMax ? 5 : 10;
+    for (const [amount, isMax, feeRate, expectedFee] of [
+      ['50000', true, 5, '2405'],
+      ['50000', false, 10, '5150'],
+      ['84850', false, 10, '5150'],
+      ['84851', false, 10, '15149'],
+      ['95000', false, 10, '5000'],
+      ['95190', false, 10, '4810'],
+    ] as const) {
       const mint = await prepareMint({
         wasmModule,
         network,
         address:
           'sm173qem3yvc4a4du6jcqp99kvzjyf0fhtgucs7kulxxfjp5gsydevyh7nhg4jyju4x2tf8qj4nfjfcnk07e2mfukfaukm442xp7jrmw3a0pnnejpgt6rumstk7fvxcd0ss0468vuskncqgf',
-        amount: '50000',
+        amount,
         isMax,
         feeRate,
         dust: 10000,
         spendableUtxos,
         addressKeyPairs: {},
       });
-      expect(Number(mint.fee)).toBe(calculateMintSize(1, isMax) * feeRate);
-      expect(mint.amount).toBe(isMax ? '97595' : '50000');
+      expect(mint.fee).toBe(expectedFee);
+      const remaining = isMax ? 0 : 100000 - Number(amount);
+      expect(estimateMintFee(1, remaining, 10000)(feeRate)).toBe(
+        Number(mint.fee),
+      );
+      expect(mint.amount).toBe(isMax ? '97595' : amount);
     }
   });
 });

@@ -74,20 +74,18 @@ const getTxInfo = (
 
 const getGasCostValues = async (
   network: BitcoinNetwork,
-  byteSize: number,
+  sizeOrFee: number | ((rate: number) => number),
   nativeVal = '0',
   decimals: number,
   currencyName: string,
 ) => {
   const fees = await network.feeHandler();
-  const gasVals = {
-    [GasPriceTypes.FASTEST]: (byteSize * fees.FASTEST).toString(),
-    [GasPriceTypes.FAST]: (byteSize * fees.FAST).toString(),
-    [GasPriceTypes.REGULAR]: (byteSize * fees.REGULAR).toString(),
-    [GasPriceTypes.ECONOMY]: (byteSize * fees.ECONOMY).toString(),
-  };
+  const fee =
+    typeof sizeOrFee === 'number'
+      ? (rate: number) => sizeOrFee * rate
+      : sizeOrFee;
   const getConvertedVal = (type: GasPriceTypes) =>
-    fromBase(gasVals[type], decimals);
+    fromBase(fee(fees[type]).toString(), decimals);
 
   const gasCostValues = {
     [GasPriceTypes.ECONOMY]: {

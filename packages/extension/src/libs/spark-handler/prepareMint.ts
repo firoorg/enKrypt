@@ -3,6 +3,7 @@ import { buildSignedP2pkhTx } from './buildSignedP2pkhTx';
 import { getMintScript } from './getMintScript';
 import { getMintTxData } from './getMintTxData';
 import { getTotalMintedAmount } from './getTotalMintedAmount';
+import { getMintChange } from './utils';
 
 interface MintOptions {
   wasmModule: WasmModule;
@@ -80,8 +81,12 @@ export const prepareMint = async ({
       network,
     );
     // P2PKH change adds a value, a one-byte length and the script.
-    const change = total - value - fee - (9 + changeScript.length) * feeRate;
-    if (change >= dust) tx.addOutput(changeScript, change);
+    const change = getMintChange(
+      total - value,
+      fee + (9 + changeScript.length) * feeRate,
+      dust,
+    );
+    if (change) tx.addOutput(changeScript, change);
   }
 
   return {
