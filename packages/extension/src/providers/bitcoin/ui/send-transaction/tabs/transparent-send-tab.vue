@@ -614,13 +614,16 @@ const recentlySentAddresses = new RecentlySentAddressesState();
 
 const sendAction = async () => {
   const request = latestRequest;
-  // Keep the ordinal outpoint, recipient and fee bound to the same review.
+  // Keep the amount or ordinal, recipient and fee bound to the same review.
+  const reviewedAmount = sendAmount.value;
   const nft = props.isSendToken ? undefined : selectedNft.value;
   const toAddress = addressTo.value;
   const gasPriceType = selectedFee.value;
   const gasFee = gasCostValues.value[gasPriceType];
   const isCurrent = () =>
     request === latestRequest &&
+    isInputsValid.value &&
+    reviewedAmount === sendAmount.value &&
     toAddress === addressTo.value &&
     gasPriceType === selectedFee.value &&
     gasFee === gasCostValues.value[gasPriceType] &&
@@ -635,7 +638,7 @@ const sendAction = async () => {
     toBase(gasFee.nativeValue, selectedAsset.value.decimals),
   );
   let txInfo = getBTCTxInfo(accountUTXOs.value);
-  let toAmount = toBN(toBase(sendAmount.value, selectedAsset.value.decimals));
+  let toAmount = toBN(toBase(reviewedAmount, selectedAsset.value.decimals));
 
   if (!nft) {
     txInfo.outputs.push({
@@ -684,7 +687,7 @@ const sendAction = async () => {
       icon: selectedAsset.value.icon as string,
       symbol: selectedAsset.value.symbol,
       valueUSD: new BigNumber(selectedAsset.value.price || '0')
-        .times(sendAmount.value)
+        .times(reviewedAmount)
         .toString(),
       name: selectedAsset.value.name,
       price: selectedAsset.value.price || '0',
