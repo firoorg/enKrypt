@@ -304,11 +304,10 @@ export default class FiroElectrum {
     addresses: string[],
     fetchRaw: boolean = true,
   ): Promise<UnspentTxOutputModel[]> {
-    const header = await this.mainClient?.request(
-      'blockchain.headers.subscribe',
-      [],
-    );
-    const tipHeight = header.height;
+    // Background and connection windows can fall back from Insight without
+    // mounting the action popup, which normally initializes the client.
+    this.initialize();
+    const tipHeight = await this.getTipHeight();
 
     const listUnspent = await Promise.all(
       addresses.map(async address => {

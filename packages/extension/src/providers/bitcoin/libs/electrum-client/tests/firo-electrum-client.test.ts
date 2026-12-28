@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { address } from 'bitcoinjs-lib';
 
 const base = vi.hoisted(() => ({
   request: vi.fn(),
@@ -23,6 +24,10 @@ vi.mock('electrum-client-browser', () => ({
       return this.request('blockchain.transaction.broadcast', [hex]);
     }
 
+    blockchain_scripthash_listunspent(hash: string) {
+      return this.request('blockchain.scripthash.listunspent', [hash]);
+    }
+
     keepAlive() {
       return Promise.resolve();
     }
@@ -34,7 +39,7 @@ vi.mock('electrum-client-browser', () => ({
   },
 }));
 
-vi.mock('../../firo-wallet/base-firo-wallet', () => ({}));
+vi.mock('../../firo-wallet/base-firo-wallet', () => ({ SATOSHI: 100000000 }));
 import FiroElectrum from '../electrum-client';
 import FiroElectrumClient from '../firo-electrum-client';
 
@@ -74,6 +79,28 @@ describe('FiroElectrumClient reconnect', () => {
       ['server.version', ['enkrypt', '1.4']],
       ['a', []],
       ['b', []],
+    ]);
+  });
+
+  it('loads public balances without an action popup initializing Electrum', async () => {
+    const wallet = new FiroElectrum();
+    const account = address.toBase58Check(Buffer.alloc(20, 1), 0x52);
+    base.request.mockImplementation(async (method: string) => {
+      if (method === 'blockchain.headers.subscribe') return { height: 100 };
+      if (method === 'blockchain.scripthash.listunspent')
+        return [{ height: 100, value: 150000, tx_hash: 'tx', tx_pos: 0 }];
+      return 'ok';
+    });
+    await expect(
+      wallet.multiGetUnspentTransactions([account], false),
+    ).resolves.toMatchObject([
+      { address: account, confirmations: 1, satoshis: 150000 },
+    ]);
+    expect(base.socketConnect).toHaveBeenCalledTimes(1);
+    expect(sentMethods()).toEqual([
+      'server.version',
+      'blockchain.headers.subscribe',
+      'blockchain.scripthash.listunspent',
     ]);
   });
 
