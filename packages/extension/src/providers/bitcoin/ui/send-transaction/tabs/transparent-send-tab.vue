@@ -188,7 +188,10 @@ import { computed, onMounted, PropType, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { toBN } from 'web3-utils';
 import Browser from 'webextension-polyfill';
-import { calculateSizeBasedOnType } from '../../libs/tx-size';
+import {
+  calculateMintSize,
+  calculateSizeBasedOnType,
+} from '../../libs/tx-size';
 import { VerifyTransactionParams } from '../../types';
 import SendAddressInput from '../components/send-address-input.vue';
 import SendSparkAddressInput from '../components/send-spark-address-input.vue';
@@ -254,6 +257,7 @@ const addressFrom = ref<string>(
   props.accountInfo.selectedAccount?.address ?? '',
 );
 const addressTo = ref<string>('');
+const isSparkAddressTo = ref(false);
 
 const showMax = computed(() => {
   return true;
@@ -287,7 +291,16 @@ const nativeBalanceAfterTransaction = computed(() => {
   return toBN(0);
 });
 
-const setTransactionFees = async (byteSize: number) => {
+const setTransactionFees = async () => {
+  const byteSize = isSparkAddressTo.value
+    ? calculateMintSize(accountUTXOs.value.length, isMaxSelected.value)
+    : Math.ceil(
+        calculateSizeBasedOnType(
+          accountUTXOs.value.length + (props.isSendToken ? 0 : 1),
+          2,
+          props.network.networkInfo.paymentType,
+        ),
+      );
   const nativeVal = selectedAsset.value.price || '0';
   gasCostValues.value = await getGasCostValues(
     props.network as BitcoinNetwork,
@@ -302,17 +315,17 @@ const setBaseCosts = async () => {
   isUtxosLoading.value = true;
   try {
     await Promise.all([fetchAssets(), updateUTXOs()]);
-    const txSize = calculateSizeBasedOnType(
-      accountUTXOs.value.length + (props.isSendToken ? 0 : 1),
-      2,
-      (props.network as BitcoinNetwork).networkInfo.paymentType,
-    );
-    await setTransactionFees(Math.ceil(txSize));
+    await setTransactionFees();
   } finally {
     isUtxosLoading.value = false;
   }
   if (isMaxSelected.value) setMaxValue();
 };
+
+watch(
+  () => (isSparkAddressTo.value ? isMaxSelected.value : null),
+  setTransactionFees,
+);
 
 watch(gasCostValues, () => {
   if (isMaxSelected.value) setMaxValue();
@@ -364,7 +377,6 @@ const sendButtonTitle = computed(() => {
   return title;
 });
 
-const isSparkAddressTo = ref<boolean>(false);
 watch(addressTo, async newAddress => {
   isSparkAddressTo.value = false;
   if (!newAddress || props.network.name !== NetworkNames.Firo) return;

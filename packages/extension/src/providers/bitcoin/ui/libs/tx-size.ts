@@ -234,6 +234,15 @@ const calculateSize = (
     txWeight,
   };
 };
+// The bundled Spark WASM emits a fixed 311-byte mint script for an empty
+// memo. Match prepareMint's upper bound for a signed P2PKH input (41+108).
+// Confirmation measures the actual mint before signing.
+export const calculateMintSize = (inputs: number, isMax: boolean) =>
+  getTxOverheadVBytes(InputScriptType.P2PKH, inputs, isMax ? 1 : 2) +
+  inputs * (41 + 108) +
+  (8 + 3 + 311) + // value, compact script length, mint script
+  (isMax ? 0 : P2PKH_OUT_SIZE);
+
 const calculateSizeBasedOnType = (
   numInputs: number,
   numOutputs: number,
