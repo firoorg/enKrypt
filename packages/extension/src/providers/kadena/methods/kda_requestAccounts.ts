@@ -110,31 +110,23 @@ const method: MiddlewareFunction = async function (
           .isApproved(_payload.options.domain)
           .then(isApproved => {
             if (isApproved) {
-              getAccounts()
-                .then(acc => {
-                  _res(null, acc);
-                })
-                .catch(err => {
-                  throw err;
-                });
+              return getAccounts().then(acc => {
+                _res(null, acc);
+              });
             } else {
               const windowPromise = new WindowPromise();
-              windowPromise
+              return windowPromise
                 .getResponse(
                   this.getUIPath(this.UIRoutes.kdaAccounts.path),
-                  JSON.stringify(payload),
+                  JSON.stringify(_payload),
                 )
                 .then(({ error }) => {
                   if (error) {
                     throw error;
                   } else {
-                    getAccounts()
-                      .then(acc => {
-                        _res(null, acc);
-                      })
-                      .catch(err => {
-                        throw err;
-                      });
+                    return getAccounts().then(acc => {
+                      _res(null, acc);
+                    });
                   }
                 });
             }
