@@ -33,10 +33,14 @@ export class KeyRingBase {
     const { lockBackgroundKeyring } =
       await import('../messenger/internal-messenger');
     await lockBackgroundKeyring();
-    const resetPromises = Object.values(InternalStorageNamespace).map(name =>
-      new BrowserStorage(name).clear(),
+    // Keep the wallet available for retry until its private caches are gone.
+    const { IndexedDBHelper } = await import('@action/db/indexedDB');
+    await new IndexedDBHelper().resetDB();
+    const remaining = Object.values(InternalStorageNamespace).filter(
+      name => name !== InternalStorageNamespace.keyring,
     );
-    await Promise.all(resetPromises);
+    await Promise.all(remaining.map(name => new BrowserStorage(name).clear()));
+    await new BrowserStorage(InternalStorageNamespace.keyring).clear();
   }
   getNewAccount(options: {
     basePath: string;

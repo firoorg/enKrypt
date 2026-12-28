@@ -1,7 +1,6 @@
 import { computed, ref } from 'vue';
 import KeyRingBase from '@/libs/keyring/keyring';
 import openOnboard from '@/libs/utils/open-onboard';
-import { IndexedDBHelper } from '@action/db/indexedDB';
 
 // Both reset dialogs can be opened over an active Firo account.
 export const resettingWallet = ref(false);
@@ -27,10 +26,7 @@ export const useResetWallet = () => {
     resettingWallet.value = true;
     resetFailed.value = false;
     try {
-      const db = new IndexedDBHelper();
-      await db.waitInit();
       await new KeyRingBase().reset();
-      await db.resetDB();
     } catch {
       resettingWallet.value = false;
       resetFailed.value = true;

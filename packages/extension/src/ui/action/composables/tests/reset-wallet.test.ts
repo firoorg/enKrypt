@@ -1,9 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { resettingWallet, useResetWallet, walletCleared } from '../reset-wallet';
 
-const { lockAndReset, clear, onboard } = vi.hoisted(() => ({
+const { lockAndReset, onboard } = vi.hoisted(() => ({
   lockAndReset: vi.fn(),
-  clear: vi.fn(),
   onboard: vi.fn(),
 }));
 vi.mock('@/libs/keyring/keyring', () => ({
@@ -12,13 +11,6 @@ vi.mock('@/libs/keyring/keyring', () => ({
   },
 }));
 vi.mock('@/libs/utils/open-onboard', () => ({ default: onboard }));
-vi.mock('@action/db/indexedDB', () => ({
-  IndexedDBHelper: class {
-    async waitInit() {}
-    resetDB = clear;
-  },
-}));
-
 afterEach(() => {
   walletCleared.value = false;
   resettingWallet.value = false;
@@ -35,8 +27,7 @@ it('suspends sync during either reset and closes the action tab after clearing s
   expect(resettingWallet.value).toBe(true);
   expect(settings.isDisabled.value).toBe(true);
   await pending;
-  expect(lockAndReset).toHaveBeenCalledBefore(clear);
-  expect(clear).toHaveBeenCalledBefore(onboard);
+  expect(lockAndReset).toHaveBeenCalledBefore(onboard);
   expect(onboard).toHaveBeenCalledBefore(close);
   expect(resettingWallet.value).toBe(true);
 });
@@ -46,7 +37,7 @@ it('keeps storage and allows retry when the background did not lock', async () =
   const settings = useResetWallet();
   settings.reset.value = 'Reset';
   await settings.resetAction();
-  expect(clear).not.toHaveBeenCalled();
+  expect(onboard).not.toHaveBeenCalled();
   expect(settings.resetFailed.value).toBe(true);
   expect(resettingWallet.value).toBe(false);
   expect(settings.isDisabled.value).toBe(false);
