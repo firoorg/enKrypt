@@ -367,15 +367,6 @@ async function createSparkSpend({
       [1], // intended final size
     );
 
-    if (!isSparkTransaction) {
-      Module.ccall(
-        'js_addRecipientForCreateSparkSpendTransaction',
-        null,
-        ['number', 'number', 'number'],
-        [recipientsVector, BigInt(requestedAmount), 0],
-      );
-    }
-
     privateRecipientsVector = Module.ccall(
       'js_createPrivateRecipientsVectorForCreateSparkSpendTransaction',
       'number',
@@ -460,6 +451,15 @@ async function createSparkSpend({
     if (!selectedSpendCoins.length || selectedSpendAmount < requestedAmount) {
       throw new Error(
         `Not enough Spark balance to cover transaction amount. Requested ${requestedAmount}, selected ${selectedSpendAmount}.`,
+      );
+    }
+
+    if (!isSparkTransaction) {
+      Module.ccall(
+        'js_addRecipientForCreateSparkSpendTransaction',
+        null,
+        ['number', 'number', 'number'],
+        [recipientsVector, BigInt(requestedAmount), 0],
       );
     }
 
