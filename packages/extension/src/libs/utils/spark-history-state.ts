@@ -43,6 +43,7 @@ class SparkHistoryState {
       // A sync later reports the same tx with less detail ("Hidden" address,
       // coin value); keep what the send page saved and take only the status.
       const newActivities = activity.filter(newAct => {
+        if (!newAct.transactionHash) return true;
         const existing = activities.find(
           act => act.transactionHash === newAct.transactionHash,
         );
@@ -128,6 +129,7 @@ class SparkHistoryState {
     activity: Activity,
     options: ActivityOptions,
   ): Promise<void> {
+    if (!activity.transactionHash) return;
     return sparkHistoryWriteLock.run(async () => {
       const activities = await this.getAllActivities(options);
       const updated = activities.map(act =>

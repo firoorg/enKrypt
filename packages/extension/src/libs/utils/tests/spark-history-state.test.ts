@@ -140,6 +140,16 @@ describe('SparkHistoryState', () => {
     expect(entry?.status).toBe('success');
   });
 
+  it('keeps separate failed attempts without transaction IDs', async () => {
+    const state = new SparkHistoryState();
+    await state.addActivities([makeActivity('', 1000, 'failed')], sparkOptions);
+    await state.addActivities([makeActivity('', 2000, 'failed')], sparkOptions);
+    await state.updateActivity(makeActivity('', 3000), sparkOptions);
+    expect(
+      (await state.getAllActivities(sparkOptions)).map(a => a.timestamp),
+    ).toEqual([2000, 1000]);
+  });
+
   it('keeps pending entries older than 12 hours', async () => {
     const state = new SparkHistoryState();
     const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
