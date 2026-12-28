@@ -603,33 +603,39 @@ const recentlySentAddresses = new RecentlySentAddressesState();
 
 const sendAction = async () => {
   const request = latestRequest;
-  await recentlySentAddresses.addRecentlySentAddress(
-    props.network,
-    addressTo.value,
-  );
+  // Keep the ordinal outpoint, recipient and fee bound to the same review.
+  const nft = props.isSendToken ? undefined : selectedNft.value;
+  const toAddress = addressTo.value;
+  const gasPriceType = selectedFee.value;
+  const gasFee = gasCostValues.value[gasPriceType];
+  const isCurrent = () =>
+    request === latestRequest &&
+    toAddress === addressTo.value &&
+    gasPriceType === selectedFee.value &&
+    gasFee === gasCostValues.value[gasPriceType] &&
+    nft === (props.isSendToken ? undefined : selectedNft.value);
+
+  await recentlySentAddresses.addRecentlySentAddress(props.network, toAddress);
 
   const keyring = new PublicKeyRing();
   const fromAccountInfo = await keyring.getAccount(addressFrom.value);
-  if (request !== latestRequest) return;
+  if (!isCurrent()) return;
   const currentFee = toBN(
-    toBase(
-      gasCostValues.value[selectedFee.value].nativeValue,
-      selectedAsset.value.decimals,
-    ),
+    toBase(gasFee.nativeValue, selectedAsset.value.decimals),
   );
   let txInfo = getBTCTxInfo(accountUTXOs.value);
   let toAmount = toBN(toBase(sendAmount.value, selectedAsset.value.decimals));
 
-  if (props.isSendToken) {
+  if (!nft) {
     txInfo.outputs.push({
-      address: addressTo.value,
+      address: toAddress,
       value: toAmount.toNumber(),
     });
   } else {
     const api = (await props.network.api()) as BitcoinAPI;
-    const [txid, index] = selectedNft.value.id.split(':');
+    const [txid, index] = nft.id.split(':');
     const ordinalTx = await api.getTransactionStatus(txid);
-    if (request !== latestRequest) return;
+    if (!isCurrent()) return;
     const ordinalOutput = ordinalTx!.outputs[parseInt(index)];
     txInfo = getBTCTxInfo(accountUTXOs.value, {
       address: ordinalOutput.address,
@@ -644,7 +650,7 @@ const sendAction = async () => {
     });
     toAmount = toBN(ordinalOutput.value);
     txInfo.outputs.push({
-      address: addressTo.value,
+      address: toAddress,
       value: ordinalOutput.value,
     });
   }
@@ -659,8 +665,8 @@ const sendAction = async () => {
 
   const txVerifyInfo: VerifyTransactionParams = {
     TxInfo: JSON.stringify(txInfo),
-    isNFT: !props.isSendToken,
-    NFTData: !props.isSendToken ? selectedNft.value : undefined,
+    isNFT: !!nft,
+    NFTData: nft,
     toToken: {
       amount: toAmount.toString(),
       decimals: selectedAsset.value.decimals!,
@@ -674,9 +680,9 @@ const sendAction = async () => {
     },
     fromAddress: fromAccountInfo.address,
     fromAddressName: fromAccountInfo.name,
-    gasFee: gasCostValues.value[selectedFee.value],
-    gasPriceType: selectedFee.value,
-    toAddress: addressTo.value,
+    gasFee,
+    gasPriceType,
+    toAddress,
   };
 
   const routedRoute = router.resolve({
