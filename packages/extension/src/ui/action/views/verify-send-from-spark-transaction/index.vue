@@ -236,11 +236,13 @@ const feeInfo = computed(() => {
   };
 });
 
-const totalText = computed(() =>
-  toDisplayAmount(
-    (builtTx.value?.recipientAmount ?? 0) + (builtTx.value?.fee ?? 0),
-  ),
-);
+const totalText = computed(() => {
+  const built = builtTx.value;
+  if (!built) return toDisplayAmount(0);
+  return toDisplayAmount(
+    built.isSelfSend ? built.fee : built.recipientAmount + built.fee,
+  );
+});
 
 const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
