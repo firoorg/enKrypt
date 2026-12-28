@@ -6,6 +6,7 @@ import { BaseFiroWallet } from './firo-wallet/base-firo-wallet';
 import { UnspentTxOutputModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { ECPairInterface } from 'ecpair';
 import { Transaction as FTransaction } from 'bitcoinjs-lib-firo';
+import { validateFiroInputs } from './validate-firo-inputs';
 import { isAlreadyBroadcastError } from './firo-broadcast-errors';
 
 class API implements ProviderAPIInterface {
@@ -167,9 +168,6 @@ class API implements ProviderAPIInterface {
     return utxos.map(u => {
       const raw = rawByTxid.get(u.txid);
       if (!raw) throw new Error(`Missing raw tx for ${u.txid}`);
-      if (!isValidRaw(raw, u.txid)) {
-        throw new Error(`Raw tx hash mismatch for ${u.txid}`);
-      }
       return {
         txid: u.txid,
         vout: u.vout,
@@ -277,9 +275,8 @@ class API implements ProviderAPIInterface {
     }
 
     if ((spendableUtxos as any).message || !spendableUtxos.length) return [];
-    spendableUtxos.sort((a, b) => {
-      return a.amount - b.amount;
-    });
+    validateFiroInputs(spendableUtxos, this.networkInfo);
+    spendableUtxos.sort((a, b) => a.satoshis - b.satoshis);
 
     return spendableUtxos.map(el => ({
       ...el,
