@@ -29,7 +29,7 @@
     />
 
     <base-button
-      title="Reset wallet"
+      :title="resetFailed ? 'Reset failed. Try again' : 'Reset wallet'"
       :click="resetAction"
       :red="true"
       class="lock-screen-forgot__reset"
@@ -56,6 +56,7 @@ const db = new IndexedDBHelper();
 
 const reset = ref('');
 const isProcessing = ref(false);
+const resetFailed = ref(false);
 defineEmits<{
   (e: 'toggle:forgot'): void;
 }>();
@@ -70,9 +71,16 @@ const isDisabled = computed(() => {
 
 const resetAction = async () => {
   isProcessing.value = true;
-  const keyring = new KeyRingBase();
-  await keyring.reset();
-  await db.resetDB();
+  resetFailed.value = false;
+  try {
+    await db.waitInit();
+    await new KeyRingBase().reset();
+    await db.resetDB();
+  } catch {
+    resetFailed.value = true;
+    isProcessing.value = false;
+    return;
+  }
   openOnboard();
 };
 </script>

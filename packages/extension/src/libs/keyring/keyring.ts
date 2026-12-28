@@ -28,6 +28,11 @@ export class KeyRingBase {
     });
   }
   async reset(): Promise<void> {
+    // Reset runs in the popup, separate from the unlocked background keyring.
+    this.lock();
+    const { lockBackgroundKeyring } =
+      await import('../messenger/internal-messenger');
+    await lockBackgroundKeyring();
     const resetPromises = Object.values(InternalStorageNamespace).map(name =>
       new BrowserStorage(name).clear(),
     );
