@@ -23,6 +23,7 @@ type RebuildSparkHistoryOptions = {
   network: BaseNetwork;
   sparkAddress?: string;
   fetchDetails?: boolean;
+  ownedAddresses?: ReadonlySet<string>;
 };
 
 export const HIDDEN_SPARK_ADDRESS = 'Hidden';
@@ -189,6 +190,7 @@ const runRebuild = async (
     network,
     sparkAddress,
     fetchDetails = false,
+    ownedAddresses,
   }: RebuildSparkHistoryOptions,
   options: ActivityOptions,
 ): Promise<boolean> => {
@@ -201,10 +203,20 @@ const runRebuild = async (
   ]);
   const savedByTxid = new Map(saved.map(act => [act.transactionHash, act]));
 
+  const selfSends = new Set<string>();
   const changed = entries.filter(entry => {
     const savedRow = savedByTxid.get(entry.txid);
     // Rebuilt before and only pushed out by the 500 entry limit.
     if (!savedRow) return signatures[entry.txid] !== getEntrySignature(entry);
+    if (
+      !entry.isIncoming &&
+      entry.created.gt(0) &&
+      ownedAddresses?.has(savedRow.to) &&
+      !entry.spent.minus(entry.created).eq(savedRow.value)
+    ) {
+      selfSends.add(entry.txid);
+      return true;
+    }
     if (savedRow.status !== ActivityStatus.success) return true;
     if (savedRow.isIncoming && !entry.isIncoming) return true;
     const isSyncRow =
@@ -249,6 +261,7 @@ const runRebuild = async (
       newSignatures,
       options,
       detached,
+      selfSends,
     );
   }
   return rows.length === changed.length;

@@ -8,6 +8,12 @@ import {
 } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
 import { handleFiroSecretsError } from '@action/utils/firo-secrets-guard';
 import { loadSparkWallet } from '@/libs/utils/updateAndSync/activateSparkWallet';
+import { getSparkAddresses } from '@/libs/spark-handler/getSparkAddresses';
+
+export type SparkHistorySnapshot = {
+  coins: SyncedSparkCoin[];
+  ownedAddresses: Set<string>;
+};
 
 export const useSynchronizeSparkState = (
   networkRef: Ref<BaseNetwork | null>,
@@ -16,7 +22,7 @@ export const useSynchronizeSparkState = (
   const isCoinFetchPending = ref(false);
   const isTagFetchPending = ref(false);
   const isSyncFailed = ref(false);
-  const sparkUnusedTxDetails = ref<SyncedSparkCoin[] | null>(null);
+  const sparkUnusedTxDetails = ref<SparkHistorySnapshot | null>(null);
 
   watch(
     () => networkRef.value?.name,
@@ -29,12 +35,18 @@ export const useSynchronizeSparkState = (
       let needsScan = true;
       let worker: Worker | undefined;
       let walletId: string;
+      let ownedAddresses = new Set<string>();
 
       const scanCoins = async () => {
         const { key, walletId: id } = await loadSparkWallet(controller.signal);
         walletId = id;
-        const seed = new Uint8Array(key);
         if (controller.signal.aborted) return;
+        if (!ownedAddresses.has(walletId)) {
+          ownedAddresses = await getSparkAddresses(key);
+          ownedAddresses.add(walletId);
+          if (controller.signal.aborted) return;
+        }
+        const seed = new Uint8Array(key);
 
         const scanner = new Worker(
           new URL('../workers/sparkCoinInfoWorker.ts', import.meta.url),
@@ -74,7 +86,7 @@ export const useSynchronizeSparkState = (
           if (controller.signal.aborted) return;
           await onBalanceCalculated?.();
           if (controller.signal.aborted) return;
-          sparkUnusedTxDetails.value = coins;
+          sparkUnusedTxDetails.value = { coins, ownedAddresses };
           isTagFetchPending.value = false;
           isSyncFailed.value = false;
         },

@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { EnkryptAccount } from '@enkryptcom/types';
 import { getAccountsByNetworkName } from '@/libs/utils/accounts';
+import { getSparkAddresses } from '@/libs/spark-handler/getSparkAddresses';
 import { getSparkAddress } from '@action/composables/get-spark-address';
 import { getSparkSpendKey } from '../libs/firo-wallet/spark-key';
 import { buildSparkSpend } from '@/libs/spark-handler/build-spark-spend';
@@ -51,6 +52,19 @@ describe('Spark receive and change addresses', () => {
     await expect(
       getSparkAddress(firo, firo.displayAddress(address)),
     ).resolves.toBe(expected);
+  });
+
+  it('recognizes all registered diversifiers using the same wallet key', async () => {
+    vi.mocked(getAccountsByNetworkName).mockResolvedValue([
+      { pathIndex: 0 } as EnkryptAccount,
+      { pathIndex: 40 } as EnkryptAccount,
+    ]);
+    const owned = await getSparkAddresses(seed);
+    expect(owned.size).toBe(2);
+    expect(owned.has(expected)).toBe(true);
+    expect((await getSparkAddresses(Buffer.alloc(32, 1))).has(expected)).toBe(
+      false,
+    );
   });
 
   it('checks the address shown for this account before using it for change', async () => {

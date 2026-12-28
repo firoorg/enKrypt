@@ -468,6 +468,42 @@ describe('rebuildSparkHistory', () => {
     },
   );
 
+  it.each([60_000, 5_000])(
+    'updates a confirmed %d transfer to another owned Spark address to its fee',
+    async amount => {
+      const self = [
+        makeCoin(100_000, txid(1), txid(2)),
+        makeCoin(amount, txid(2)),
+        makeCoin(90_000 - amount, txid(2)),
+      ];
+      const to = 'sm1second';
+      const row = buildSparkActivity(
+        findEntry(self, txid(2)),
+        undefined,
+        network,
+        SPARK_ADDRESS,
+      );
+      await new SparkHistoryState().addActivities(
+        [{ ...row, to, value: String(amount) }],
+        sparkOptions,
+      );
+      await rebuildSparkHistory({
+        coins: self,
+        network,
+        ownedAddresses: new Set([SPARK_ADDRESS, to]),
+      });
+      expect(
+        (await getRows()).find(r => r.transactionHash === txid(2)),
+      ).toMatchObject({
+        to,
+        value: '10000',
+        status: ActivityStatus.success,
+        isIncoming: false,
+      });
+      expect(multiGetTransactionByTxid).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps the recipient the send page saved', async () => {
     await new SparkHistoryState().addActivities(
       [

@@ -370,9 +370,7 @@ const sendAction = async () => {
 
     // A self-send only debits the fee, matching reconstructed Spark history.
     txActivity.value = String(
-      txData.fromAddress === txData.toAddress
-        ? built.fee
-        : built.recipientAmount,
+      built.isSelfSend ? built.fee : built.recipientAmount,
     );
 
     await sparkSendLock.run(async () => {

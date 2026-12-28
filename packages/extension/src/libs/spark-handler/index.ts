@@ -2,6 +2,7 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { isSparkAddress } from '@/providers/bitcoin/libs/utils';
 import { createAsyncLock } from '@/libs/utils/async-mutex';
 import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
+import { getSparkAddresses } from './getSparkAddresses';
 import { getSparkWalletId } from '@/libs/utils/updateAndSync/activateSparkWallet';
 import { getSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
 // Type-only: the build code itself runs in the spend worker.
@@ -16,6 +17,7 @@ export type { SparkSpendProgress } from '@/libs/spark-handler/build-spark-spend'
 
 export type PreparedSparkSpend = SendFromSparkAddressResult & {
   walletId: string;
+  isSelfSend: boolean;
 };
 
 // A long proof may outlive an unlock or even a wallet reset in another tab.
@@ -52,6 +54,10 @@ export async function sendFromSparkAddress(
   signal?.throwIfAborted();
   const key = await getSparkSpendKey();
   const walletId = await getSparkWalletId(key);
+  const isSelfSend =
+    to === sender.address ||
+    (isSparkTransaction &&
+      (to === walletId || (await getSparkAddresses(key)).has(to)));
   const seed = new Uint8Array(key);
   signal?.throwIfAborted();
 
@@ -79,7 +85,7 @@ export async function sendFromSparkAddress(
       }
       finish();
       if (message.type === 'result') {
-        resolve({ ...message.result, walletId });
+        resolve({ ...message.result, walletId, isSelfSend });
       } else {
         reject(new Error(message.error));
       }

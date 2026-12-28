@@ -147,6 +147,7 @@ class SparkHistoryState {
     signatures: Record<string, string>,
     options: ActivityOptions,
     detached: ReadonlySet<string> = new Set(),
+    selfSends: ReadonlySet<string> = new Set(),
   ): Promise<void> {
     return sparkHistoryWriteLock.run(async () => {
       const [saved, synced] = await Promise.all([
@@ -185,9 +186,12 @@ class SparkHistoryState {
           existing.type === ActivityType.spark_transaction || hash in synced;
         if (!isSyncRow) {
           existing.status = newAct.status;
-          // Older self-sends were recorded as receipts of the full amount.
-          // A matching spend proves the wallet paid only the net debit.
-          if (existing.isIncoming && !newAct.isIncoming) {
+          // Older self-sends include receipts and transfers between this
+          // wallet's own addresses. Both cost only the net debit.
+          if (
+            (existing.isIncoming || selfSends.has(hash)) &&
+            !newAct.isIncoming
+          ) {
             existing.isIncoming = false;
             existing.value = newAct.value;
           }

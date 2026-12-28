@@ -15,7 +15,10 @@ vi.mock('@/providers/bitcoin/libs/firo-wallet/base-firo-wallet', () => ({
   },
 }));
 vi.mock('@/providers/bitcoin/libs/utils', () => ({
-  isSparkAddress: async () => false,
+  isSparkAddress: async (to: string) => to.includes('-'),
+}));
+vi.mock('../getSparkAddresses', () => ({
+  getSparkAddresses: async (key: Buffer) => new Set([key[0] + '-4']),
 }));
 vi.mock('../generateSparkWallet', () => ({
   getSparkState: async (key: Buffer, index: number) => ({
@@ -25,29 +28,39 @@ vi.mock('../generateSparkWallet', () => ({
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('binds the preview to the key sent to the worker, even after an unlock', async () => {
-  const key = vi.mocked(getSparkSpendKey);
-  key.mockResolvedValue(Buffer.alloc(32, 1));
-  vi.stubGlobal(
-    'Worker',
-    class {
-      onmessage!: (event: unknown) => void;
-      terminate() {}
-      postMessage({ seed }: { seed: Uint8Array }) {
-        expect(seed[0]).toBe(1);
-        key.mockResolvedValue(Buffer.alloc(32, 2));
-        this.onmessage({ data: { type: 'result', result: { hex: '00' } } });
-      }
-    },
-  );
+it.each([
+  ['public', false],
+  ['2-4', false],
+  ['1-3', true],
+  ['1-4', true],
+  ['1-0', true],
+] as const)(
+  'binds the preview and ownership of %s to the worker key',
+  async (recipient, isSelfSend) => {
+    const key = vi.mocked(getSparkSpendKey);
+    key.mockResolvedValue(Buffer.alloc(32, 1));
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onmessage!: (event: unknown) => void;
+        terminate() {}
+        postMessage({ seed }: { seed: Uint8Array }) {
+          expect(seed[0]).toBe(1);
+          key.mockResolvedValue(Buffer.alloc(32, 2));
+          this.onmessage({ data: { type: 'result', result: { hex: '00' } } });
+        }
+      },
+    );
 
-  const spend = await sendFromSparkAddress(networks.bitcoin, 'recipient', '1', {
-    sender: { address: '1-3', diversifier: 3 },
-  });
-  expect(spend.walletId).toBe('1-0');
-  expect(await isCurrentSparkSpend(spend)).toBe(false);
-  key.mockRejectedValueOnce(new Error('locked'));
-  await expect(isCurrentSparkSpend(spend)).rejects.toThrow('locked');
-  key.mockResolvedValue(Buffer.alloc(32, 1));
-  expect(await isCurrentSparkSpend(spend)).toBe(true);
-});
+    const spend = await sendFromSparkAddress(networks.bitcoin, recipient, '1', {
+      sender: { address: '1-3', diversifier: 3 },
+    });
+    expect(spend.walletId).toBe('1-0');
+    expect(spend.isSelfSend).toBe(isSelfSend);
+    expect(await isCurrentSparkSpend(spend)).toBe(false);
+    key.mockRejectedValueOnce(new Error('locked'));
+    await expect(isCurrentSparkSpend(spend)).rejects.toThrow('locked');
+    key.mockResolvedValue(Buffer.alloc(32, 1));
+    expect(await isCurrentSparkSpend(spend)).toBe(true);
+  },
+);
