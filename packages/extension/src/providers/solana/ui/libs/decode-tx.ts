@@ -2,6 +2,8 @@ import { NATIVE_TOKEN_ADDRESS } from '@/providers/ethereum/libs/common';
 import {
   ACCOUNT_SIZE,
   AccountLayout,
+  AccountType,
+  MULTISIG_SIZE,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
 } from '@solana/spl-token';
@@ -10,12 +12,12 @@ import {
   PublicKey,
   Transaction,
   TransactionVersion,
+  type MessageAddressTableLookup,
   AddressLookupTableProgram,
   AddressLookupTableAccount,
 } from '@solana/web3.js';
 import SolanaAPI from '@/providers/solana/libs/api';
 import { SolanaNetwork } from '../../types/sol-network';
-import { toBN } from 'web3-utils';
 import BigNumber from 'bignumber.js';
 import { fromBase } from '@enkryptcom/utils';
 import MarketData from '@/libs/market-data';
@@ -50,47 +52,32 @@ const assetFetch = (
   }).then(res => res.json());
 };
 
+const isTokenProgram = (owner: string) =>
+  owner === TOKEN_PROGRAM_ID.toBase58() ||
+  owner === TOKEN_2022_PROGRAM_ID.toBase58();
+
 export async function fetchRelevantAddresses(
   solAPI: SolanaAPI,
-  lookupTableKeys: PublicKey[],
-  relevantIndexes: Set<number>,
+  lookups: MessageAddressTableLookup[],
 ): Promise<PublicKey[]> {
   const relevantAddresses: PublicKey[] = [];
 
-  for (const key of lookupTableKeys) {
-    const accountInfo = await solAPI.web3.getAccountInfo(key);
-    if (
-      accountInfo?.data &&
-      accountInfo.owner.equals(AddressLookupTableProgram.programId)
-    ) {
-      try {
-        const lookupTableAccount = AddressLookupTableAccount.deserialize(
-          accountInfo.data,
-        );
-        if (lookupTableAccount && lookupTableAccount.addresses) {
-          // FIX: awaited for-loop instead of forEach(async …)
-          for (
-            let index = 0;
-            index < lookupTableAccount.addresses.length;
-            index++
-          ) {
-            const address = lookupTableAccount.addresses[index];
-            if (!relevantIndexes.has(index)) continue;
-
-            const addressInfo = await solAPI.web3.getAccountInfo(address);
-            if (
-              (addressInfo?.owner.toBase58() === TOKEN_PROGRAM_ID.toBase58() ||
-                addressInfo?.owner.toBase58() ===
-                  TOKEN_2022_PROGRAM_ID.toBase58()) &&
-              addressInfo.data.length >= ACCOUNT_SIZE
-            ) {
-              relevantAddresses.push(address);
-            }
-          }
-        }
-      } catch {
-        console.error('Failed to deserialize address lookup table account');
-      }
+  for (const lookup of lookups) {
+    const relevantIndexes = new Set([
+      ...lookup.writableIndexes,
+      ...lookup.readonlyIndexes,
+    ]);
+    const accountInfo = await solAPI.web3.getAccountInfo(lookup.accountKey);
+    if (!accountInfo?.owner.equals(AddressLookupTableProgram.programId)) {
+      throw new Error('Missing address lookup table');
+    }
+    const { addresses } = AddressLookupTableAccount.deserialize(
+      accountInfo.data,
+    );
+    for (const index of relevantIndexes) {
+      const address = addresses[index];
+      if (!address) throw new Error('Missing address lookup table entry');
+      relevantAddresses.push(address);
     }
   }
 
@@ -106,83 +93,79 @@ const decodeTransaction = async (
   const solAPI = (await network.api()).api as SolanaAPI;
   const allBalances = await network.getAllTokenInfo(from.toBase58());
   const marketData = new MarketData();
-  let accounts: string[] = [];
-  if (version !== 'legacy') {
-    const relevantIndexes = new Set<number>();
-
-    // Retrieve addresses from the LUTs and the message
-    const addressTableLookupKeys = (
-      tx as VersionedTransaction
-    ).message.addressTableLookups.map(
-      lookup => new PublicKey(lookup.accountKey),
-    );
-
-    (tx as VersionedTransaction).message.addressTableLookups.forEach(lookup => {
-      lookup.writableIndexes.forEach(index => relevantIndexes.add(index));
-      lookup.readonlyIndexes.forEach(index => relevantIndexes.add(index));
-    });
-
-    const lookupTableAccounts = await fetchRelevantAddresses(
-      solAPI,
-      addressTableLookupKeys,
-      relevantIndexes,
-    );
-
+  let accounts: PublicKey[];
+  if (version === 'legacy') {
+    accounts = (tx as Transaction).compileMessage().nonProgramIds();
+  } else {
+    const { message } = tx as VersionedTransaction;
     accounts = [
-      ...(tx as VersionedTransaction).message.staticAccountKeys.map(k =>
-        k.toBase58(),
-      ),
-      ...lookupTableAccounts.map(k => k.toBase58()),
+      ...message.staticAccountKeys,
+      ...(await fetchRelevantAddresses(solAPI, message.addressTableLookups)),
     ];
   }
+  const signerIndex = accounts.findIndex(key => key.equals(from));
+  if (signerIndex < 0) return null;
+
+  // Token accounts can be created, closed or reassigned during simulation.
+  // Check the owner independently on each side of the transaction.
+  const before = await solAPI.web3
+    .getMultipleAccountsInfo(accounts)
+    .catch(() => null);
+  if (before?.length !== accounts.length) return null;
+  const signerBefore = before[signerIndex];
+  if (!signerBefore || !Number.isSafeInteger(signerBefore.lamports))
+    return null;
+
   return (
     version !== 'legacy'
       ? solAPI.web3.simulateTransaction(tx as VersionedTransaction, {
           accounts: {
-            addresses: accounts,
+            addresses: accounts.map(key => key.toBase58()),
             encoding: 'base64',
           },
         })
-      : solAPI.web3.simulateTransaction(tx as Transaction, undefined, true)
+      : solAPI.web3.simulateTransaction(tx as Transaction, undefined, accounts)
   ).then(async result => {
-    if (result.value.err) return null;
-    console.log(result.value);
-    const nativeChange = {
-      contract: NATIVE_TOKEN_ADDRESS,
-      amount: BigInt(result.value.accounts![1]!.lamports),
+    const { err, accounts: simulated } = result.value;
+    const signer = simulated?.[signerIndex];
+    if (err || !signer || simulated?.length !== accounts.length) return null;
+    if (!Number.isSafeInteger(signer.lamports)) return null;
+
+    const changes = new Map<string, bigint>();
+    const addTokenBalance = (data: Buffer, direction: bigint) => {
+      // Match SPL's account layout checks for multisigs and extended mints.
+      if (
+        data.length < ACCOUNT_SIZE ||
+        data.length === MULTISIG_SIZE ||
+        (data.length > ACCOUNT_SIZE &&
+          data[ACCOUNT_SIZE] !== AccountType.Account)
+      )
+        return;
+      const token = AccountLayout.decode(data);
+      if (!token.owner.equals(from)) return;
+      const mint = token.mint.toBase58();
+      changes.set(mint, (changes.get(mint) ?? 0n) + direction * token.amount);
     };
-    const balanceChanges = result.value
-      .accounts!.filter(a => {
-        const data = Buffer.from(a!.data[0], 'base64');
-        return (
-          (a!.owner === TOKEN_PROGRAM_ID.toBase58() ||
-            a!.owner === TOKEN_2022_PROGRAM_ID.toBase58()) &&
-          data.length >= ACCOUNT_SIZE
-        );
-      })
-      .map(a => {
-        const data = Buffer.from(a!.data[0], 'base64');
-        return AccountLayout.decode(data);
-      })
-      .filter(val => val.owner.toBase58() === from.toBase58())
-      .map(val => {
-        return {
-          contract: val.mint.toBase58(),
-          amount: val.amount,
-        };
-      });
+    for (const account of before) {
+      if (account && isTokenProgram(account.owner.toBase58())) {
+        addTokenBalance(account.data, -1n);
+      }
+    }
+    for (const account of simulated) {
+      if (account && isTokenProgram(account.owner)) {
+        addTokenBalance(Buffer.from(account.data[0], 'base64'), 1n);
+      }
+    }
     const getTokenInfoPromises = await Promise.all(
-      balanceChanges.map(val => {
-        return solAPI.getTokenInfo(val.contract).then(info => {
-          return {
-            ...info,
-            ...val,
-          };
-        });
-      }),
+      Array.from(changes, async ([contract, amount]) => ({
+        ...(await solAPI.getTokenInfo(contract)),
+        contract,
+        amount,
+      })),
     );
+    // Use the same pre-simulation snapshot for SOL and SPL balances.
     getTokenInfoPromises.unshift({
-      amount: nativeChange.amount,
+      amount: BigInt(signer.lamports) - BigInt(signerBefore.lamports),
       cgId: network.coingeckoID,
       contract: NATIVE_TOKEN_ADDRESS,
       decimals: network.decimals,
@@ -192,12 +175,14 @@ const decodeTransaction = async (
     });
     const retVal: DecodedTxResponseType[] = [];
     for (const token of getTokenInfoPromises) {
+      const diff = Number(token.amount);
+      if (!Number.isSafeInteger(diff)) return null;
       const res: DecodedTxResponseType = {
-        change: 0,
+        change: Math.abs(diff),
         contract: token.contract,
         decimals: token.decimals,
         icon: token.icon || '',
-        isNegative: false,
+        isNegative: diff < 0,
         name: token.name,
         symbol: token.symbol,
         price: '0',
@@ -205,25 +190,17 @@ const decodeTransaction = async (
       };
       const balInfo = allBalances.find(b => b.contract === token.contract);
       if (balInfo) {
-        const curBalance = toBN(balInfo.balance);
-        const newBalance = toBN(token.amount.toString());
-        const diff = newBalance.sub(curBalance).toNumber();
-        res.change = Math.abs(diff);
-        res.isNegative = diff < 0;
         res.USDval = new BigNumber(balInfo.value)
           .times(fromBase(res.change.toString(), res.decimals))
           .toString();
         res.price = balInfo.value;
-      } else {
-        res.change = toBN(token.amount.toString()).toNumber();
-        res.isNegative = false;
-        if (token.cgId) {
-          const val = await marketData.getMarketData([token.cgId]);
-          res.USDval = new BigNumber(val[0]!.current_price ?? 0)
-            .times(fromBase(res.change.toString(), res.decimals))
-            .toString();
-          res.price = (val[0]!.current_price ?? 0).toString();
-        }
+      } else if (token.cgId) {
+        const val = await marketData.getMarketData([token.cgId]);
+        const price = val[0]?.current_price ?? 0;
+        res.USDval = new BigNumber(price)
+          .times(fromBase(res.change.toString(), res.decimals))
+          .toString();
+        res.price = price.toString();
       }
       if (token.decimals === 0) {
         const assetDetails = await assetFetch(network.node, 'getAsset', {
