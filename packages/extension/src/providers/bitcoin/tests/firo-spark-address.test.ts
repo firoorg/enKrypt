@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnkryptAccount } from '@enkryptcom/types';
+import { getCurrentContext } from '@/libs/messenger/extension';
 import { getAccountsByNetworkName } from '@/libs/utils/accounts';
 import { getSparkAddresses } from '@/libs/spark-handler/getSparkAddresses';
 import { getSparkAddress } from '@action/composables/get-spark-address';
@@ -9,6 +10,9 @@ import { buildSparkSpend } from '@/libs/spark-handler/build-spark-spend';
 import { wasmInstance } from '@/libs/utils/wasm-loader';
 import firo from '../networks/firo';
 
+vi.mock('@/libs/messenger/extension', () => ({
+  getCurrentContext: vi.fn(() => 'popup'),
+}));
 vi.mock('@/libs/utils/accounts', () => ({ getAccountsByNetworkName: vi.fn() }));
 vi.mock('@action/utils/firo-secrets-guard', () => ({
   handleFiroSecretsError: () => false,
@@ -32,6 +36,10 @@ vi.mock('@/libs/utils/updateAndSync/markCoinsAsPendingSpent', () => ({
 }));
 
 describe('Spark receive and change addresses', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   // Historical test vector, also exercised in keyring/tests/spark-key.test.ts.
   const seed = Buffer.from(
     'b0683c1e3c798a3d6171b3673a588e01fe7059e8ee41da5c908adbbaa3e518f5',
@@ -39,6 +47,15 @@ describe('Spark receive and change addresses', () => {
   );
   const expected =
     'sm1ns9kelrrcy9r90n5ghuqrwzk0ad24drvdf9x0jfpavrucjnnrp2e7mrdarzcsms2qvd3p42hzm3v9cng545ukzwhuddp6w2wf3n8vdphe5favm638yzq3pa2nwegwh5vmjjst0cl4fgle';
+  it('leaves the public address in the connection window without requesting a Spark key', async () => {
+    vi.mocked(getCurrentContext).mockReturnValueOnce('new-window');
+    vi.mocked(getAccountsByNetworkName).mockResolvedValue([
+      { address: 'public', pathIndex: 0 } as EnkryptAccount,
+    ]);
+    await expect(getSparkAddress(firo, 'public')).resolves.toBeNull();
+    expect(getSparkSpendKey).not.toHaveBeenCalled();
+  });
+
   it('uses the registered path index for raw and displayed addresses, including beyond the old scan window', async () => {
     const address =
       '0x021aa21d5f77b1be591d0a0a847cb7412a344f4e768b93d55b3eeab3b7e8a4a252';

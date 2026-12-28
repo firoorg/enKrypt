@@ -1,5 +1,6 @@
 import { unref, type MaybeRef } from 'vue';
 import { BaseNetwork } from '@/types/base-network';
+import { getCurrentContext } from '@/libs/messenger/extension';
 import { getSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
 import { getAccountsByNetworkName } from '@/libs/utils/accounts';
 import { getSparkState } from '@/libs/spark-handler/generateSparkWallet';
@@ -17,7 +18,8 @@ export async function getSparkAddress(
     return null;
   }
 
-  if (!selectedAddressData) {
+  // The connection window authorizes the public account only.
+  if (!selectedAddressData || getCurrentContext() !== 'popup') {
     return null;
   }
 
