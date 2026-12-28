@@ -58,10 +58,6 @@ const props = defineProps({
     type: Boolean,
     default: true,
   },
-  strictDecimal: {
-    type: Boolean,
-    default: false,
-  },
 });
 const fiatEquivalent = computed(() => {
   return new BigNumber(props.fiatValue).times(props.amount).toString();
@@ -71,7 +67,7 @@ const amount = computed({
   set: value => {
     let fValue = value.toString();
     if (fValue === '.') fValue = '0.';
-    if (props.strictDecimal && !/^\d*\.?\d*$/.test(fValue)) {
+    if (!/^\d*\.?\d*$/.test(fValue)) {
       if (inputRef.value) inputRef.value.value = props.amount;
       return;
     }

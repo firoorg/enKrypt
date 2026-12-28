@@ -313,8 +313,7 @@ const formatPercentageValue = (
   _value: BigNumber | string | number,
 ): FormattedValue => {
   /* Strip '%' if necessary */
-  // @ts-ignore
-  const value = new BigNumber(_value.toString().replaceAll('%', ''));
+  const value = new BigNumber(_value.toString().replace(/%/g, ''));
   const unit = FormattedNumberUnit.PERCENT;
   /**
    * Case I: value === 0

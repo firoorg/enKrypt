@@ -1,2 +1,1 @@
-**/*.js
-**/*.d.ts
+src/libs/utils/wasmModule/spark.js

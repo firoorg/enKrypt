@@ -81,7 +81,6 @@
       <settings
         v-if="settingsShow"
         @close:popup="settingsShow = !settingsShow"
-        @action:lock="lockAction"
       />
       <modal-rate v-model="isRatePopupOpen" />
       <modal-new-version

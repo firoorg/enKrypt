@@ -13,7 +13,6 @@
 
     <send-input-amount
       v-if="isSendToken"
-      strict-decimal
       :amount="amount"
       :fiat-value="availableAsset.price"
       :has-enough-balance="!nativeBalanceAfterTransaction.isNeg()"

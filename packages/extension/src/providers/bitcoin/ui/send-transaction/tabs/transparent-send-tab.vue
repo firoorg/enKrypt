@@ -81,7 +81,6 @@
 
       <send-input-amount
         v-if="isSendToken"
-        :strict-decimal="network.name === NetworkNames.Firo"
         :amount="amount"
         :show-max="showMax"
         :fiat-value="selectedAsset.price"
