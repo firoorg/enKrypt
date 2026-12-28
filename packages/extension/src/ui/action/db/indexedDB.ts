@@ -3,6 +3,7 @@ import { AnonymitySetModel } from '@/providers/bitcoin/libs/electrum-client/abst
 export const DB_DATA_KEYS = {
   walletId: 'walletId',
   resetId: 'resetId',
+  sparkSync: 'sparkSync',
   sets: 'sets',
   myCoins: 'myCoins',
   usedCoinsTags: 'usedCoinsTags',
@@ -176,6 +177,17 @@ export class IndexedDBHelper {
     update: (value: T | undefined, ...related: Related) => T,
     readKeys: string[] = [],
   ): Promise<void> {
+    return this.updateMany<[T | undefined, ...Related]>(
+      [key, ...readKeys],
+      (value, ...related) => ({ [key]: update(value, ...related) }),
+    );
+  }
+
+  // Publish related changes (e.g. coins and their scan cursor) atomically.
+  async updateMany<Values extends unknown[]>(
+    readKeys: string[],
+    update: (...values: Values) => Record<string, unknown>,
+  ): Promise<void> {
     if (!this.db) await this.waitInit();
     return new Promise((resolve, reject) => {
       const store = this.getObjectStore('readwrite');
@@ -184,12 +196,12 @@ export class IndexedDBHelper {
       tx.onabort = () => reject(tx.error);
 
       // IndexedDB delivers these reads in order, within the same transaction.
-      const related = readKeys.map(name => store.get(name));
-      const request = store.get(key);
-      request.onsuccess = () => {
+      const requests = readKeys.map(name => store.get(name));
+      requests[requests.length - 1]!.onsuccess = () => {
         try {
-          const values = related.map(read => read.result) as Related;
-          store.put(update(request.result, ...values), key);
+          const values = requests.map(read => read.result) as Values;
+          for (const [key, value] of Object.entries(update(...values)))
+            store.put(value, key);
         } catch (error) {
           tx.abort();
           reject(error);

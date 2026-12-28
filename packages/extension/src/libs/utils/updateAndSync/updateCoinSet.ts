@@ -2,7 +2,12 @@ import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
 import type { AnonymitySetMetaModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { getSetsFromDb } from '@/libs/utils/updateAndSync/getSetsFromDb';
-import { syncTagsOnce } from '@/libs/utils/updateAndSync/updateTagsSet';
+import { fetchTagUpdates } from '@/libs/utils/updateAndSync/updateTagsSet';
+
+export type SparkSyncState = {
+  revision: string;
+  pendingScan: boolean;
+};
 
 export type StoredAnonymitySet = {
   coins: string[][];
@@ -67,10 +72,14 @@ const fetchCoinsForSet = async (
 };
 
 export const syncCoinSetsOnce = async (): Promise<boolean> => {
-  const [remoteMetas, localSets] = await Promise.all([
+  const [previous, resetId] = await Promise.all([
+    db.readData<SparkSyncState | undefined>(DB_DATA_KEYS.sparkSync),
+    db.readData<string | undefined>(DB_DATA_KEYS.resetId),
+  ]);
+  const [remoteMetas, localSets, tags] = await Promise.all([
     wallet.getAllSparkAnonymitySetMeta(),
     getSetsFromDb(),
-    syncTagsOnce(),
+    fetchTagUpdates(),
   ]);
 
   if (!Array.isArray(remoteMetas) || !remoteMetas.length) {
@@ -105,17 +114,37 @@ export const syncCoinSetsOnce = async (): Promise<boolean> => {
   );
 
   const changed = sets.findIndex((set, index) => set !== localSets[index]);
-  if (changed < 0 && sets.length === localSets.length) return false;
+  const setsChanged = changed >= 0 || sets.length !== localSets.length;
+  // Another tab may have downloaded a set and closed before scanning it.
+  if (!setsChanged && !tags && previous) return previous.pendingScan;
 
-  // Invalidate the scan first. An interrupted write can cause a rescan, but
-  // must never cause the worker to skip a changed or newly downloaded set.
-  const cursor = await db.readData<number>(DB_DATA_KEYS.lastCheckedSetIndex);
-  const first = changed < 0 ? sets.length - 1 : changed;
-  const start =
-    Number.isInteger(cursor) && cursor >= 0 ? Math.min(cursor, first) : 0;
-  await db.saveData(DB_DATA_KEYS.lastCheckedSetIndex, start);
-  await db.saveData(DB_DATA_KEYS.sets, sets);
-  return true;
+  await db.updateMany(
+    [
+      DB_DATA_KEYS.sparkSync,
+      DB_DATA_KEYS.resetId,
+      DB_DATA_KEYS.lastCheckedSetIndex,
+    ],
+    (state?: SparkSyncState, reset?: string, cursor: number = 0) => {
+      if (resetId !== reset || previous?.revision !== state?.revision)
+        throw new Error('Spark sync changed during download');
+      const first = changed < 0 ? sets.length - 1 : changed;
+      return {
+        [DB_DATA_KEYS.sparkSync]: {
+          revision: crypto.randomUUID(),
+          pendingScan: setsChanged || !!state?.pendingScan,
+        },
+        ...(tags && { [DB_DATA_KEYS.usedCoinsTags]: tags }),
+        ...(setsChanged && {
+          [DB_DATA_KEYS.sets]: sets,
+          [DB_DATA_KEYS.lastCheckedSetIndex]:
+            Number.isInteger(cursor) && cursor >= 0
+              ? Math.min(cursor, first)
+              : 0,
+        }),
+      };
+    },
+  );
+  return setsChanged || !!previous?.pendingScan;
 };
 
 export const startCoinSetSync = (options?: CoinSetSyncOptions) => {

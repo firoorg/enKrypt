@@ -10,6 +10,7 @@ import {
   MyCoinModel,
 } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { getSetsFromDb } from '@/libs/utils/updateAndSync/getSetsFromDb';
+import type { SparkSyncState } from '@/libs/utils/updateAndSync/updateCoinSet';
 import { removeDuplicates } from '@/libs/spark-handler/owned-coins';
 import { keepSpentFlags } from '@/libs/utils/updateAndSync/keepSpentFlags';
 import { FiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/errors';
@@ -17,8 +18,6 @@ import { FiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/e
 const db = new IndexedDBHelper();
 
 async function fetchAllCoinInfos(
-  walletId: string,
-  resetId: string | undefined,
   allSets: AnonymitySetModel[],
   start: number,
   fullViewKeyObj: number,
@@ -56,16 +55,7 @@ async function fetchAllCoinInfos(
     }
   }
 
-  const saved = (await db.readData<MyCoinModel[]>(DB_DATA_KEYS.myCoins)) ?? [];
-  // Set IDs are one-based. Replace all rescanned sets, including any
-  // orphaned outputs, while keeping spent flags for coins still present.
-  const coins = removeDuplicates(
-    new Set([
-      ...saved.filter(coin => coin.setId <= start),
-      ...keepSpentFlags(saved, scanned),
-    ]),
-  );
-  await db.saveData(DB_DATA_KEYS.myCoins, Array.from(coins), walletId, resetId);
+  return scanned;
 }
 
 addEventListener(
@@ -120,6 +110,7 @@ async function synchronizeCoins(
       throw new Error('Failed to create Spark view keys');
     }
 
+    const snapshot = await db.readData<SparkSyncState>(DB_DATA_KEYS.sparkSync);
     const allSets = await getSetsFromDb();
     if (!allSets.length) throw new Error('Missing Spark anonymity sets');
     const cursor = await db.readData<number>(DB_DATA_KEYS.lastCheckedSetIndex);
@@ -127,20 +118,46 @@ async function synchronizeCoins(
       Number.isInteger(cursor) && cursor >= 0 && cursor < allSets.length
         ? cursor
         : 0;
-    await fetchAllCoinInfos(
-      walletId,
-      resetId,
+    const scanned = await fetchAllCoinInfos(
       allSets,
       start,
       fullViewKeyObj,
       incomingViewKeyObj,
       Module,
     );
-    await db.saveData(
-      DB_DATA_KEYS.lastCheckedSetIndex,
-      allSets.length - 1,
-      walletId,
-      resetId,
+    await db.updateMany(
+      [
+        DB_DATA_KEYS.sparkSync,
+        DB_DATA_KEYS.walletId,
+        DB_DATA_KEYS.resetId,
+        DB_DATA_KEYS.myCoins,
+      ],
+      (
+        state: SparkSyncState,
+        wallet: string,
+        reset: string | undefined,
+        saved: MyCoinModel[] = [],
+      ) => {
+        if (
+          wallet !== walletId ||
+          reset !== resetId ||
+          !snapshot?.revision ||
+          state?.revision !== snapshot.revision
+        )
+          throw new Error('Spark wallet or sets changed during scan');
+        // Set IDs are one-based. Keep untouched sets and the latest spent flags.
+        const coins = removeDuplicates(
+          new Set([
+            ...saved.filter(coin => coin.setId <= start),
+            ...keepSpentFlags(saved, scanned),
+          ]),
+        );
+        return {
+          [DB_DATA_KEYS.myCoins]: Array.from(coins),
+          [DB_DATA_KEYS.lastCheckedSetIndex]: allSets.length - 1,
+          [DB_DATA_KEYS.sparkSync]: { ...state, pendingScan: false },
+        };
+      },
     );
   } finally {
     if (incomingViewKeyObj)

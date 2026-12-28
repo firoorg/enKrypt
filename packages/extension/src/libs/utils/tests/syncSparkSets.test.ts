@@ -1,18 +1,33 @@
+// @vitest-environment node
+import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { keepSpentFlags } from '../updateAndSync/keepSpentFlags';
 import { markCoinsAsUsed } from '../updateAndSync/markCoinsAsUsed';
 import { sumSparkCoins } from '../updateAndSync/sumSparkCoins';
-import { syncTagsOnce } from '../updateAndSync/updateTagsSet';
+import { DB_DATA_KEYS as keys, IndexedDBHelper } from '@action/db/indexedDB';
 import { syncCoinSetsOnce } from '../updateAndSync/updateCoinSet';
 
-const { storage, wallet } = vi.hoisted(() => ({
-  storage: new Map(),
+const { wallet, metadata } = vi.hoisted(() => ({
+  metadata: vi.fn(),
   wallet: {
     getUsedCoinsTagsTxHashes: vi.fn(),
     getUsedSparkCoinsTags: vi.fn(),
     getAllSparkAnonymitySetMeta: vi.fn(),
     fetchAnonymitySetSector: vi.fn(),
   },
+}));
+vi.mock('@/libs/spark-handler/getSparkCoinInfo', () => ({
+  getSparkCoinInfo: metadata,
+}));
+vi.mock('@/libs/spark-handler/generateSparkWallet', () => ({
+  getSpendKeyObj: async () => 1,
+  getIncomingViewKey: async () => ({
+    fullViewKeyObj: 2,
+    incomingViewKeyObj: 3,
+  }),
+}));
+vi.mock('@/libs/utils/wasm-loader', () => ({
+  wasmInstance: { getInstance: async () => ({ ccall: vi.fn() }) },
 }));
 vi.mock('@/providers/bitcoin/libs/firo-wallet/base-firo-wallet', () => ({
   BaseFiroWallet: class {
@@ -21,29 +36,17 @@ vi.mock('@/providers/bitcoin/libs/firo-wallet/base-firo-wallet', () => ({
     }
   },
 }));
-vi.mock('../updateAndSync/markCoinsAsPendingSpent', () => ({
-  reconcilePendingSpentTags: vi.fn(),
-}));
-vi.mock('@action/db/indexedDB', () => ({
-  DB_DATA_KEYS: {
-    usedCoinsTags: 'tags',
-    myCoins: 'coins',
-    sets: 'sets',
-    lastCheckedSetIndex: 'cursor',
-  },
-  IndexedDBHelper: class {
-    async readData(key: string) {
-      return structuredClone(storage.get(key));
-    }
-    async saveData(key: string, value: unknown) {
-      storage.set(key, structuredClone(value));
-    }
-  },
-}));
-
-beforeEach(() => {
+const db = new IndexedDBHelper();
+let resetId: string;
+beforeEach(async () => {
   vi.resetAllMocks();
-  storage.clear();
+  await db.resetDB();
+  resetId = await db.readData(keys.resetId);
+  await db.activateSparkWallet('wallet', resetId);
+  await db.saveData(keys.sparkSync, {
+    revision: 'initial',
+    pendingScan: false,
+  });
 });
 
 describe('anonymity set synchronization', () => {
@@ -55,9 +58,9 @@ describe('anonymity set synchronization', () => {
   });
   const original = [set('old', 'a', 'b'), set('last', 'c')];
 
-  beforeEach(() => {
-    storage.set('sets', original);
-    storage.set('cursor', 1);
+  beforeEach(async () => {
+    await db.saveData(keys.sets, original);
+    await db.saveData(keys.lastCheckedSetIndex, 1);
     wallet.getUsedCoinsTagsTxHashes.mockResolvedValue({ tagsandtxids: [] });
     wallet.getUsedSparkCoinsTags.mockResolvedValue({ tags: [] });
   });
@@ -77,38 +80,114 @@ describe('anonymity set synchronization', () => {
     remote(...original);
     await syncCoinSetsOnce();
     expect(wallet.fetchAnonymitySetSector).not.toHaveBeenCalled();
-    expect(storage.get('sets')).toBe(original);
-    expect(storage.get('cursor')).toBe(1);
+    expect(await db.readData(keys.sets)).toEqual(original);
+    expect(await db.readData(keys.lastCheckedSetIndex)).toBe(1);
   });
 
   it('replaces a changed earlier set and rewinds scanning', async () => {
     const replacement = [set('new', 'x', 'a'), original[1]!];
     remote(...replacement);
     await syncCoinSetsOnce();
-    expect(storage.get('sets')).toEqual(replacement);
-    expect(storage.get('cursor')).toBe(0);
+    expect(await db.readData(keys.sets)).toEqual(replacement);
+    expect(await db.readData(keys.lastCheckedSetIndex)).toBe(0);
   });
 
   it('removes dropped sets and coins', async () => {
     const replacement = set('new', 'b');
     remote(replacement);
     await syncCoinSetsOnce();
-    expect(storage.get('sets')).toEqual([replacement]);
+    expect(await db.readData(keys.sets)).toEqual([replacement]);
   });
 
   it.each(['a', 'x'])('checks overlap when a set grows with %s', async id => {
     const grown = [set('new', 'z', id, 'b'), original[1]!];
     remote(...grown);
     await syncCoinSetsOnce();
-    expect(storage.get('sets')).toEqual(grown);
+    expect(await db.readData(keys.sets)).toEqual(grown);
+  });
+
+  it('keeps an unscanned download pending if the downloading tab closes', async () => {
+    remote(original[0]!, set('grown', 'd', 'c'));
+    expect(await syncCoinSetsOnce()).toBe(true);
+    expect(await syncCoinSetsOnce()).toBe(true);
+    await expect(markCoinsAsUsed('wallet', resetId)).rejects.toThrow(/changed/);
+  });
+
+  it('rejects a late download after another tab has replaced the sets', async () => {
+    remote(set('old-fork', 'stale'));
+    let resume!: () => void;
+    wallet.fetchAnonymitySetSector.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resume = () => resolve({ coins: [coin('stale')] });
+        }),
+    );
+    const pending = syncCoinSetsOnce();
+    await vi.waitFor(() => expect(resume).toBeDefined());
+    const newer = [set('new-fork', 'fresh')];
+    remote(...newer);
+    await syncCoinSetsOnce();
+    resume();
+    await expect(pending).rejects.toThrow(/changed/);
+    expect(await db.readData(keys.sets)).toEqual(newer);
+  });
+
+  it('rejects a delayed scan without overwriting a newer scan or cursor', async () => {
+    const listener = vi.fn();
+    const reply = vi.fn();
+    vi.stubGlobal('addEventListener', listener);
+    vi.stubGlobal('postMessage', reply);
+    try {
+      await import('@action/workers/sparkCoinInfoWorker');
+      const scan = () =>
+        listener.mock.calls[0]![1]({
+          data: { seed: new Uint8Array(32), walletId: 'wallet', resetId },
+        });
+      await db.saveData(keys.lastCheckedSetIndex, 0);
+      const info = (originalCoin: string[]) => ({
+        originalCoin,
+        tag: originalCoin[0],
+        value: 1n,
+        isUsed: false,
+      });
+      let resume!: () => void;
+      metadata
+        .mockImplementationOnce(
+          ({ coin }) =>
+            new Promise(resolve => {
+              resume = () => resolve(info(coin));
+            }),
+        )
+        .mockImplementation(({ coin }) => info(coin));
+      const pending = scan();
+      await vi.waitFor(() => expect(resume).toBeDefined());
+      remote(set('replacement', 'fresh'));
+      await syncCoinSetsOnce();
+      await scan();
+      expect(reply).toHaveBeenLastCalledWith({});
+      resume();
+      await pending;
+      expect(reply).toHaveBeenLastCalledWith({
+        error: expect.stringMatching(/changed/),
+      });
+      expect(await db.readData(keys.myCoins)).toMatchObject([{ tag: 'fresh' }]);
+      expect(await db.readData(keys.lastCheckedSetIndex)).toBe(0);
+      expect(await syncCoinSetsOnce()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('does not commit partial sets on a truncated sector', async () => {
     remote(set('new', 'b'), set('changed', 'd', 'c'));
     wallet.fetchAnonymitySetSector.mockResolvedValue({ coins: [] });
+    wallet.getUsedCoinsTagsTxHashes.mockResolvedValue({
+      tagsandtxids: [['x', '1']],
+    });
     await expect(syncCoinSetsOnce()).rejects.toThrow();
-    expect(storage.get('sets')).toBe(original);
-    expect(storage.get('cursor')).toBe(1);
+    expect(await db.readData(keys.usedCoinsTags)).toBeUndefined();
+    expect(await db.readData(keys.sets)).toEqual(original);
+    expect(await db.readData(keys.lastCheckedSetIndex)).toBe(1);
   });
 });
 
@@ -120,8 +199,13 @@ describe('spent tag synchronization', () => {
       ['b', '2'],
     ],
   };
-  beforeEach(() => {
-    storage.set('tags', old);
+  beforeEach(async () => {
+    await db.saveData(keys.usedCoinsTags, old);
+    const set = { blockHash: 'hash', setHash: 'set' };
+    await db.saveData(keys.sets, [
+      { ...set, coins: [['coin', 'tx', 'context']] },
+    ]);
+    wallet.getAllSparkAnonymitySetMeta.mockResolvedValue([{ ...set, size: 1 }]);
     wallet.getUsedSparkCoinsTags.mockResolvedValue(old);
   });
 
@@ -129,18 +213,21 @@ describe('spent tag synchronization', () => {
     wallet.getUsedCoinsTagsTxHashes.mockResolvedValueOnce({
       tagsandtxids: [['b', '2']],
     });
-    await syncTagsOnce();
+    await syncCoinSetsOnce();
     expect(wallet.getUsedCoinsTagsTxHashes).toHaveBeenCalledWith(1);
     expect(wallet.getUsedSparkCoinsTags).not.toHaveBeenCalled();
-    expect(storage.get('tags')).toBe(old);
+    expect(await db.readData(keys.usedCoinsTags)).toEqual(old);
+    expect(await db.readData(keys.sparkSync)).toMatchObject({
+      revision: 'initial',
+    });
     wallet.getUsedCoinsTagsTxHashes.mockResolvedValueOnce({
       tagsandtxids: [
         ['b', '2'],
         ['c', '3'],
       ],
     });
-    await syncTagsOnce();
-    expect(storage.get('tags')).toEqual({
+    await syncCoinSetsOnce();
+    expect(await db.readData(keys.usedCoinsTags)).toEqual({
       tags: ['a', 'b', 'c'],
       txHashes: [...old.txHashes, ['c', '3']],
     });
@@ -154,9 +241,12 @@ describe('spent tag synchronization', () => {
     wallet.getUsedCoinsTagsTxHashes.mockImplementation(
       async (offset: number) => ({ tagsandtxids: txHashes.slice(offset) }),
     );
-    await syncTagsOnce();
+    await syncCoinSetsOnce();
     expect(wallet.getUsedCoinsTagsTxHashes).toHaveBeenLastCalledWith(0);
-    expect(storage.get('tags')).toEqual({ tags: ['a', 'x'], txHashes });
+    expect(await db.readData(keys.usedCoinsTags)).toEqual({
+      tags: ['a', 'x'],
+      txHashes,
+    });
   });
 
   it.each([false, true])(
@@ -167,19 +257,20 @@ describe('spent tag synchronization', () => {
         { ...output, tag: 'a', value: 30n, isUsed: true },
         { ...output, tag: 'b', value: 50n, isUsed: false },
       ];
-      storage.set('coins', scanned);
-      const saved = await markCoinsAsUsed('wallet');
+      await db.saveData(keys.myCoins, scanned);
+      const saved = await markCoinsAsUsed('wallet', resetId);
       expect(sumSparkCoins(saved)).toBe('0');
       const txHashes = empty ? [] : [['x', '3']];
       wallet.getUsedCoinsTagsTxHashes.mockImplementation(
         async (offset: number) => ({ tagsandtxids: txHashes.slice(offset) }),
       );
-      await syncTagsOnce();
-      if (!empty) storage.set('coins', keepSpentFlags(saved, scanned));
-      const updated = await markCoinsAsUsed('wallet');
+      await syncCoinSetsOnce();
+      if (!empty)
+        await db.saveData(keys.myCoins, keepSpentFlags(saved, scanned));
+      const updated = await markCoinsAsUsed('wallet', resetId);
       expect(updated[0]).toMatchObject({ isUsed: true, txHash: null });
       expect(updated[1]).toMatchObject({ isUsed: false, txHash: null });
-      expect(sumSparkCoins(storage.get('coins'))).toBe('50');
+      expect(sumSparkCoins(await db.readData(keys.myCoins))).toBe('50');
     },
   );
 
@@ -187,7 +278,10 @@ describe('spent tag synchronization', () => {
     wallet.getUsedCoinsTagsTxHashes.mockResolvedValue({
       tagsandtxids: [['c']],
     });
-    await expect(syncTagsOnce()).rejects.toThrow();
-    expect(storage.get('tags')).toBe(old);
+    await expect(syncCoinSetsOnce()).rejects.toThrow();
+    expect(await db.readData(keys.usedCoinsTags)).toEqual(old);
+    expect(await db.readData(keys.sparkSync)).toMatchObject({
+      revision: 'initial',
+    });
   });
 });

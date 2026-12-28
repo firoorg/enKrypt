@@ -20,7 +20,8 @@ const fetchTagPairs = async (offset: number) => {
   return tagsandtxids;
 };
 
-export const syncTagsOnce = async (): Promise<void> => {
+// The caller commits the pairs together with the matching anonymity sets.
+export const fetchTagUpdates = async () => {
   const local = await db.readData<{
     tags: string[];
     txHashes: [string, string][];
@@ -32,6 +33,7 @@ export const syncTagsOnce = async (): Promise<void> => {
   const overlap = cached[cached.length - 1];
   const offset = Math.max(0, cached.length - 1);
   const pairs = await fetchTagPairs(offset);
+  if (!pairs.length && !cached.length && local?.tags?.length === 0) return;
   let txHashes = pairs;
   if (overlap && overlap[0] === pairs[0]?.[0] && overlap[1] === pairs[0]?.[1]) {
     if (
@@ -47,5 +49,5 @@ export const syncTagsOnce = async (): Promise<void> => {
   }
 
   const tags = txHashes.map(([tag]) => tag);
-  await db.saveData(DB_DATA_KEYS.usedCoinsTags, { tags, txHashes });
+  return { tags, txHashes };
 };

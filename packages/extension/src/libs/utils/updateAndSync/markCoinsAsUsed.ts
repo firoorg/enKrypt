@@ -1,6 +1,7 @@
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 import { MyCoinModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
-import { reconcilePendingSpentTags } from './markCoinsAsPendingSpent';
+import { activeTags, PendingSpentCoinTag } from './markCoinsAsPendingSpent';
+import type { SparkSyncState } from './updateCoinSet';
 
 // txHash is the spending tx as the server sends it (base64, reversed bytes).
 export type SyncedSparkCoin = MyCoinModel & {
@@ -15,39 +16,51 @@ export const markCoinsAsUsed = async (
   walletId: string,
   resetId?: string,
 ): Promise<SyncedSparkCoin[]> => {
-  const usedCoinsTags = await db.readData<{
-    tags: string[];
-    txHashes: [string, string][];
-  }>(DB_DATA_KEYS.usedCoinsTags);
-  const coinsTagsSet = new Set(usedCoinsTags?.tags ?? []);
+  let updatedCoins: SyncedSparkCoin[] = [];
+  // A scan in another tab must never be overwritten by stale spent flags.
+  await db.updateMany(
+    [
+      DB_DATA_KEYS.walletId,
+      DB_DATA_KEYS.resetId,
+      DB_DATA_KEYS.sparkSync,
+      DB_DATA_KEYS.myCoins,
+      DB_DATA_KEYS.usedCoinsTags,
+      DB_DATA_KEYS.pendingSpentCoinsTags,
+    ],
+    (
+      wallet: string,
+      reset: string | undefined,
+      sync?: SparkSyncState,
+      myCoins: SyncedSparkCoin[] = [],
+      usedCoinsTags?: { tags: string[]; txHashes: [string, string][] },
+      pending?: PendingSpentCoinTag[],
+    ) => {
+      if (wallet !== walletId || reset !== resetId || sync?.pendingScan)
+        throw new Error('Spark wallet or sets changed before updating spends');
+      if (!usedCoinsTags?.tags) throw new Error('Missing Spark spent tags');
+      const coinsTagsSet = new Set(usedCoinsTags.tags);
+      const txHashesMap = new Map(usedCoinsTags.txHashes || []);
+      updatedCoins = myCoins.map(coin => {
+        if (!coinsTagsSet.has(coin.tag)) {
+          // A replacement tag list can detach a previously confirmed spend.
+          if (!coin.txHash) return coin;
+          return { ...coin, isUsed: !!coin.metadataUsed, txHash: null };
+        }
+        return {
+          ...coin,
+          metadataUsed: coin.txHash ? coin.metadataUsed : coin.isUsed,
+          isUsed: true,
+          txHash: txHashesMap.get(coin.tag) || null,
+        };
+      });
 
-  const myCoins = await db.readData<SyncedSparkCoin[]>(DB_DATA_KEYS.myCoins);
-
-  if (!myCoins?.length || !usedCoinsTags?.tags) {
-    await reconcilePendingSpentTags(coinsTagsSet);
-    return myCoins ?? [];
-  }
-
-  const txHashesMap = new Map(usedCoinsTags.txHashes || []);
-  const updatedCoins: SyncedSparkCoin[] = myCoins.map(coin => {
-    if (!coinsTagsSet.has(coin.tag)) {
-      // A replacement tag list can detach a previously confirmed spend.
-      if (!coin.txHash) return coin;
-      return { ...coin, isUsed: !!coin.metadataUsed, txHash: null };
-    }
-    return {
-      ...coin,
-      metadataUsed: coin.txHash ? coin.metadataUsed : coin.isUsed,
-      isUsed: true,
-      txHash: txHashesMap.get(coin.tag) || null,
-    };
-  });
-
-  // Spark history is rebuilt from these coins afterwards (rebuildSparkHistory),
-  // so the balance no longer waits on fetching their txs.
-  await db.saveData(DB_DATA_KEYS.myCoins, updatedCoins, walletId, resetId);
-  // Keep the reservation until the confirmed spend is durably recorded.
-  await reconcilePendingSpentTags(coinsTagsSet);
-
+      return {
+        [DB_DATA_KEYS.myCoins]: updatedCoins,
+        [DB_DATA_KEYS.pendingSpentCoinsTags]: activeTags(pending).filter(
+          entry => !coinsTagsSet.has(entry.tag),
+        ),
+      };
+    },
+  );
   return updatedCoins;
 };

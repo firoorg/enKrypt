@@ -5,9 +5,9 @@ import { PENDING_SPENT_TTL_MS } from '@/libs/spark-handler/constants';
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 import {
   getActivePendingSpentTags,
-  reconcilePendingSpentTags,
   reserveSparkSpend,
 } from '../updateAndSync/markCoinsAsPendingSpent';
+import { markCoinsAsUsed } from '../updateAndSync/markCoinsAsUsed';
 
 const db = new IndexedDBHelper();
 const spend = { walletId: 'wallet', selectedTags: ['a', 'b'] };
@@ -48,11 +48,22 @@ it('allows just one overlapping spend and rolls back the entire losing set', asy
 it('checks spent tags after sync retires a confirmed reservation', async () => {
   await reserveSparkSpend(spend, 'one');
   await db.saveData(DB_DATA_KEYS.usedCoinsTags, { tags: ['a', 'b'] });
-  await reconcilePendingSpentTags(new Set(spend.selectedTags));
+  await markCoinsAsUsed(
+    spend.walletId,
+    await db.readData(DB_DATA_KEYS.resetId),
+  );
   expect(await getActivePendingSpentTags()).toEqual([]);
   await expect(reserveSparkSpend(spend, 'two')).rejects.toThrow(
     'inputs changed',
   );
+});
+
+it('refuses cached inputs until a replacement set has been scanned', async () => {
+  await db.saveData(DB_DATA_KEYS.sparkSync, { pendingScan: true });
+  await expect(reserveSparkSpend(spend, 'stale')).rejects.toThrow(
+    'inputs changed',
+  );
+  expect(await getActivePendingSpentTags()).toEqual([]);
 });
 
 it('allows expired inputs but refuses stale, missing, or duplicate inputs', async () => {
