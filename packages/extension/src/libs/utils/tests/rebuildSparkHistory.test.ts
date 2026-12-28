@@ -761,6 +761,31 @@ describe('rebuildSparkHistory', () => {
     expect(multiGetTransactionByTxid).toHaveBeenCalledWith(hashes);
   });
 
+  it('retains newer receipts ahead of 500 older sends on restore', async () => {
+    const older = Array.from({ length: 500 }, (_, i) =>
+      makeCoin(100, txid(i + 1000), txid(i + 2000)),
+    );
+    const latest = [
+      makeCoin(40, txid(3)),
+      makeCoin(10, txid(2)), // Change from spending the first receipt.
+      makeCoin(20, txid(1), txid(2)),
+    ].map(coin => ({ ...coin, setId: 2 }));
+    const coins = [...older, ...latest];
+    await rebuildSparkHistory({ coins, network });
+    const rows = await getRows();
+    expect(rows).toHaveLength(500);
+    expect(rows.slice(0, 3).map(row => row.transactionHash)).toEqual([
+      txid(3),
+      txid(2),
+      txid(1),
+    ]);
+    expect(multiGetTransactionByTxid).not.toHaveBeenCalled();
+    await rebuildSparkHistory({ coins, network, fetchDetails: true });
+    expect(multiGetTransactionByTxid).toHaveBeenCalledWith(
+      expect.arrayContaining([txid(3)]),
+    );
+  });
+
   it('restores evicted rows without promoting them when a reorg frees space', async () => {
     const many = Array.from({ length: 500 }, (_, idx) =>
       makeCoin(1000, txid(idx + 1)),

@@ -47,9 +47,6 @@ const decodeTxid = (base64?: string | null): string | null => {
   }
 };
 
-const addTo = (map: Map<string, BigNumber>, txid: string, value: BigNumber) =>
-  map.set(txid, (map.get(txid) ?? new BigNumber(0)).plus(value));
-
 // Electrum returns tx amounts in whole FIRO (e.g. 0.00009428).
 const toBaseUnits = (value: number | undefined, decimals: number) =>
   new BigNumber(value ?? 0)
@@ -62,8 +59,20 @@ export const getEntrySignature = (entry: SparkHistoryEntry): string =>
 export const classifySparkHistory = (
   coins: SyncedSparkCoin[],
 ): SparkHistoryEntry[] => {
-  const spentIn = new Map<string, BigNumber>();
-  const createdIn = new Map<string, BigNumber>();
+  const entries = new Map<string, SparkHistoryEntry>();
+  const getEntry = (txid: string) => {
+    let entry = entries.get(txid);
+    if (!entry) {
+      entry = {
+        txid,
+        isIncoming: true,
+        spent: new BigNumber(0),
+        created: new BigNumber(0),
+      };
+      entries.set(txid, entry);
+    }
+    return entry;
+  };
 
   // One scan gives undated receipts the same observation time. Visit newer
   // sets first, preserving the server's newest-first order within each set.
@@ -72,31 +81,22 @@ export const classifySparkHistory = (
     const value = new BigNumber(String(coin.value ?? 0));
     if (!value.isFinite()) return;
 
-    // Skip just this coin; a bad id must not shift the values of the others.
-    const createdTxid = decodeTxid(coin.coin?.[1]);
-    if (createdTxid) addTo(createdIn, createdTxid, value);
-
+    // Change places a send at its own position in the set. Without change,
+    // the best known position is just ahead of its newest spent input.
     const spentTxid = coin.isUsed ? decodeTxid(coin.txHash) : null;
-    if (spentTxid) addTo(spentIn, spentTxid, value);
+    if (spentTxid) {
+      const send = getEntry(spentTxid);
+      send.isIncoming = false;
+      send.spent = send.spent.plus(value);
+    }
+    const createdTxid = decodeTxid(coin.coin?.[1]);
+    if (createdTxid) {
+      const output = getEntry(createdTxid);
+      output.created = output.created.plus(value);
+    }
   });
 
-  const sends = [...spentIn].map(([txid, spent]) => ({
-    txid,
-    isIncoming: false,
-    spent,
-    // Coins this wallet got back from its own send are the change.
-    created: createdIn.get(txid) ?? new BigNumber(0),
-  }));
-  const receives = [...createdIn]
-    .filter(([txid]) => !spentIn.has(txid))
-    .map(([txid, created]) => ({
-      txid,
-      isIncoming: true,
-      spent: new BigNumber(0),
-      created,
-    }));
-
-  return [...sends, ...receives];
+  return [...entries.values()];
 };
 
 const getSentValue = (
