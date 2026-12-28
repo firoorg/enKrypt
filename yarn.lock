@@ -1838,7 +1838,6 @@ __metadata:
     concurrently: "npm:^9.2.4"
     cross-env: "npm:^10.1.0"
     echarts: "npm:^6.1.0"
-    ecpair: "npm:^3.0.0"
     electrum-client-browser: "npm:1.2.5"
     eslint: "npm:^9.39.5"
     eslint-plugin-vue: "npm:^10.10.0"
@@ -17949,17 +17948,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ecpair@npm:^3.0.0":
-  version: 3.0.2
-  resolution: "ecpair@npm:3.0.2"
-  dependencies:
-    uint8array-tools: "npm:^0.0.8"
-    valibot: "npm:^1.2.0"
-    wif: "npm:^5.0.0"
-  checksum: 10/77d477d0b898fa856ee681d18ff296a900c7a326d71abab69cd4d03b8cb1bc8025415249ca9065901e140adfab826da8d5d36b4203b08e4e1b2edfed4adaca8e
-  languageName: node
-  linkType: hard
-
 "ed25519-hd-key@npm:1.1.2":
   version: 1.1.2
   resolution: "ed25519-hd-key@npm:1.1.2"
@@ -31103,18 +31091,6 @@ __metadata:
   version: 3.0.1
   resolution: "v8-compile-cache-lib@npm:3.0.1"
   checksum: 10/88d3423a52b6aaf1836be779cab12f7016d47ad8430dffba6edf766695e6d90ad4adaa3d8eeb512cc05924f3e246c4a4ca51e089dccf4402caa536b5e5be8961
-  languageName: node
-  linkType: hard
-
-"valibot@npm:^1.2.0":
-  version: 1.6.0
-  resolution: "valibot@npm:1.6.0"
-  peerDependencies:
-    typescript: ">=5"
-  peerDependenciesMeta:
-    typescript:
-      optional: true
-  checksum: 10/deaaa5b6d7a216accca78d5a0674572fdd43662f3f1ebc7bb522ab181c19bef5bf6028b628b6f217ca2bda3789cca1ef6a94949fdd0bd98a174c04599045a06d
   languageName: node
   linkType: hard
 

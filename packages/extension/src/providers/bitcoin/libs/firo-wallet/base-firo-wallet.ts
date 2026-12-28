@@ -1,7 +1,6 @@
 import * as ecc from '@bitcoinerlab/secp256k1';
 import BigNumber from 'bignumber.js';
 import * as bitcoin from 'bitcoinjs-lib';
-import ECPairFactory from 'ecpair';
 import {
   AnonymitySetMetaModel,
   AnonymitySetModel,
@@ -10,14 +9,11 @@ import { firoElectrum } from '../electrum-client/electrum-client';
 
 bitcoin.initEccLib(ecc);
 
-// Initialize ECPair
-const ECPair = ECPairFactory(ecc);
-
 export const validator = (
   pubkey: Buffer,
   msghash: Buffer,
   signature: Buffer,
-): boolean => ECPair.fromPublicKey(pubkey).verify(msghash, signature);
+): boolean => ecc.verify(msghash, pubkey, signature);
 
 export const SATOSHI = new BigNumber(100000000);
 export const FIRO_BASE_PATH = "m/44'/136'/0'/0";
