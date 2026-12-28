@@ -315,6 +315,23 @@ describe('SparkHistoryState', () => {
       expect(await state.getSyncedSignatures(sparkOptions)).toEqual({});
     });
 
+    it('migrates separately stored signatures, including evicted rows', async () => {
+      const state = new SparkHistoryState();
+      const id = state.getActivityId(sparkOptions);
+      const legacy = {
+        [id]: { activity: [synced('send', '7')] },
+        [id + '-synced']: { synced: { send: 'sig', old: 'evicted' } },
+      };
+      areas.get('SparkActivityState')!.set('SparkActivityState', legacy);
+      await state.addActivities([makeActivity('send')], sparkOptions);
+      expect(await state.getAllActivities(sparkOptions)).toMatchObject([
+        { to: 'to', value: '1', status: 'success' },
+      ]);
+      expect(await state.getSyncedSignatures(sparkOptions)).toEqual({
+        old: 'evicted',
+      });
+    });
+
     it('replaces an entry made by the old sync', async () => {
       const state = new SparkHistoryState();
       await state.addActivities(

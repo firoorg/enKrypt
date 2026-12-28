@@ -208,14 +208,12 @@ const runRebuild = async (
 
   // An older scan may have passed its revision check and still be writing.
   // Wait for it before deciding what to detach, even on an empty scan.
-  const [saved, signatures] = await withSparkHistoryLock(() =>
-    Promise.all([
-      fetchDetails
-        ? sparkHistoryState.getAllActivities(options)
-        : sparkHistoryState.getStoredActivities(options),
-      sparkHistoryState.getSyncedSignatures(options),
-    ]),
+  const { activity, synced: signatures } = await withSparkHistoryLock(() =>
+    sparkHistoryState.getStoredHistory(options),
   );
+  const saved = fetchDetails
+    ? activity.slice(0, MAX_SPARK_ACTIVITIES)
+    : activity;
   const savedByTxid = new Map(saved.map(act => [act.transactionHash, act]));
 
   const selfSends = new Set<string>();

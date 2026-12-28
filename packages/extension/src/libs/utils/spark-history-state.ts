@@ -9,13 +9,15 @@ import {
   type SparkHistoryOptions,
 } from './spark-history';
 
-const STORAGE_KEY = 'activity';
-const SYNCED_STORAGE_KEY = 'synced';
 export const MAX_SPARK_ACTIVITIES = 500;
 
 // Keep unknown block times hidden. Order undated rows locally so new receipts
 // survive the history limit even when older rows have known block times.
 type SparkActivity = Activity & { sparkSeenAt?: number };
+type StoredHistory = {
+  activity: SparkActivity[];
+  synced: Record<string, string>;
+};
 type ActivityTime = Pick<SparkActivity, 'timestamp' | 'sparkSeenAt'>;
 export const newestFirst = (a: ActivityTime, b: ActivityTime) =>
   (b.timestamp || b.sparkSeenAt || 0) - (a.timestamp || a.sparkSeenAt || 0);
@@ -91,11 +93,8 @@ class SparkHistoryState {
     options: SparkHistoryOptions,
   ): Promise<void> {
     return writeHistory(options, async () => {
-      const [activities, synced] = await Promise.all([
-        this.getStoredActivities(options),
-        this.getSyncedSignatures(options),
-      ]);
-      let signaturesChanged = false;
+      const { activity: activities, synced } =
+        await this.getStoredHistory(options);
       // A sync later reports the same tx with less detail ("Hidden" address,
       // coin value); keep what the send page saved and take only the status.
       const newActivities = activity.filter(newAct => {
@@ -107,7 +106,6 @@ class SparkHistoryState {
         // Keep its status but replace the reconstructed payment details.
         if (newAct.transactionHash in synced) {
           delete synced[newAct.transactionHash];
-          signaturesChanged = true;
           if (!existing) return true;
           Object.assign(existing, newAct, { status: existing.status });
           return false;
@@ -118,13 +116,9 @@ class SparkHistoryState {
       });
       await this.#setActivities(
         recentActivities(activities.concat(newActivities), synced),
+        synced,
         options,
       );
-      if (signaturesChanged) {
-        await this.#storage.set(this.#getSyncedId(options), {
-          [SYNCED_STORAGE_KEY]: synced,
-        });
-      }
     });
   }
 
@@ -137,17 +131,15 @@ class SparkHistoryState {
     const id = this.getActivityId({ ...options, address });
     const legacy: Record<string, Activity[]> | null =
       await this.#legacyStorage.get(id);
-    const sends = (legacy?.[STORAGE_KEY] ?? []).filter(
+    const sends = (legacy?.activity ?? []).filter(
       a => a.type === ActivityType.transaction,
     );
     // Intermediate releases used one shared key without a wallet ID.
     // A send's source address proves which current account it belongs to.
     const shared = getSparkHistoryOptions(options.network);
     if (shared.address !== options.address) {
-      const [rows, signatures] = await Promise.all([
-        this.getStoredActivities(shared),
-        this.getSyncedSignatures(shared),
-      ]);
+      const { activity: rows, synced: signatures } =
+        await this.getStoredHistory(shared);
       sends.unshift(
         ...rows.filter(
           a =>
@@ -160,8 +152,8 @@ class SparkHistoryState {
     if (!sends.length) return;
 
     return writeHistory(options, async () => {
-      const activities = await this.getStoredActivities(options);
-      const synced = await this.getSyncedSignatures(options);
+      const { activity: activities, synced } =
+        await this.getStoredHistory(options);
       let changed = false;
       for (const send of sends) {
         const hash = send.transactionHash;
@@ -190,10 +182,11 @@ class SparkHistoryState {
         changed = true;
       }
       if (!changed) return;
-      await this.#setActivities(recentActivities(activities, synced), options);
-      await this.#storage.set(this.#getSyncedId(options), {
-        [SYNCED_STORAGE_KEY]: synced,
-      });
+      await this.#setActivities(
+        recentActivities(activities, synced),
+        synced,
+        options,
+      );
     });
   }
 
@@ -207,10 +200,7 @@ class SparkHistoryState {
     detailsOnly = false,
   ): Promise<void> {
     return writeHistory(options, async () => {
-      const [saved, synced] = await Promise.all([
-        this.getStoredActivities(options),
-        this.getSyncedSignatures(options),
-      ]);
+      const { activity: saved, synced } = await this.getStoredHistory(options);
       // Rows saved by the send page have no sync signature. Preserve those
       // even if the transaction disappears from the chain.
       const activities = saved.filter(row => {
@@ -277,28 +267,14 @@ class SparkHistoryState {
 
       await this.#setActivities(
         recentActivities(added.concat(activities), synced),
+        synced,
         options,
       );
-      // Kept under its own key: the other writes save only the rows and
-      // would drop it. Rows past the 500 limit keep their entry, so the next
-      // sync does not fetch them again just to drop them.
-      await this.#storage.set(this.#getSyncedId(options), {
-        [SYNCED_STORAGE_KEY]: synced,
-      });
     });
   }
 
-  // Coin signature of each row the sync rebuilt, keyed by tx hash.
-  async getSyncedSignatures(
-    options: SparkHistoryOptions,
-  ): Promise<Record<string, string>> {
-    const saved: Record<string, Record<string, string>> | null =
-      await this.#storage.get(this.#getSyncedId(options));
-    return saved?.[SYNCED_STORAGE_KEY] ?? {};
-  }
-
-  #getSyncedId(options: SparkHistoryOptions) {
-    return `${this.getActivityId(options)}-synced`;
+  async getSyncedSignatures(options: SparkHistoryOptions) {
+    return (await this.getStoredHistory(options)).synced;
   }
 
   async updateActivity(
@@ -307,41 +283,47 @@ class SparkHistoryState {
   ): Promise<void> {
     if (!activity.transactionHash) return;
     return writeHistory(options, async () => {
-      const activities = await this.getStoredActivities(options);
+      const { activity: activities, synced } =
+        await this.getStoredHistory(options);
       const updated = activities.map(act =>
         act.transactionHash === activity.transactionHash ? activity : act,
       );
-      await this.#setActivities(updated, options);
+      await this.#setActivities(updated, synced, options);
     });
   }
 
   async getAllActivities(
     options: SparkHistoryOptions,
   ): Promise<SparkActivity[]> {
-    return (await this.getStoredActivities(options)).slice(
+    return (await this.getStoredHistory(options)).activity.slice(
       0,
       MAX_SPARK_ACTIVITIES,
     );
   }
 
-  /** Also include local sends outside the display limit during reconciliation.
-   * Older versions used the shared ActivityState storage. */
-  async getStoredActivities(
-    options: SparkHistoryOptions,
-  ): Promise<SparkActivity[]> {
+  // Earlier versions stored signatures separately, including entries past
+  // the display limit. Prefer the combined record even when synced is empty.
+  async getStoredHistory(options: SparkHistoryOptions): Promise<StoredHistory> {
     const id = this.getActivityId(options);
-    const saved: Record<string, Activity[]> | null =
+    const saved: Partial<StoredHistory> | null =
       (await this.#storage.get(id)) ?? (await this.#legacyStorage.get(id));
-    return saved?.[STORAGE_KEY] ?? [];
+    return {
+      activity: saved?.activity ?? [],
+      synced:
+        saved?.synced ??
+        (await this.#storage.get(id + '-synced'))?.synced ??
+        {},
+    };
   }
 
+  // A signature marks a row as recoverable from the chain. Commit both
+  // together so an interrupted save cannot misclassify a local payment.
   async #setActivities(
-    activities: Activity[],
+    activity: SparkActivity[],
+    synced: Record<string, string>,
     options: SparkHistoryOptions,
   ): Promise<void> {
-    await this.#storage.set(this.getActivityId(options), {
-      [STORAGE_KEY]: activities,
-    });
+    await this.#storage.set(this.getActivityId(options), { activity, synced });
   }
 }
 

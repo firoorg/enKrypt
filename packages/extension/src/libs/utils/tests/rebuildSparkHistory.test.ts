@@ -491,6 +491,39 @@ describe('rebuildSparkHistory', () => {
     expect(await getRows()).toContainEqual(sent);
   });
 
+  it('commits a late payment and its signature change in one write', async () => {
+    const state = new SparkHistoryState();
+    const sent = {
+      ...buildSparkActivity(findEntry(coins, txid(2)), undefined, network),
+      to: 'recipient',
+      value: '60000',
+      status: ActivityStatus.pending,
+    };
+    await rebuildSparkHistory({ coins, network });
+    const scanned = await getRows();
+    const signatures = await state.getSyncedSignatures(sparkOptions);
+    beforeWrite.mockRejectedValueOnce(new Error('interrupted'));
+    await expect(state.addActivities([sent], sparkOptions)).rejects.toThrow(
+      'interrupted',
+    );
+    expect(await getRows()).toEqual(scanned);
+    expect(await state.getSyncedSignatures(sparkOptions)).toEqual(signatures);
+
+    beforeWrite.mockClear();
+    await state.addActivities([sent], sparkOptions);
+    expect(beforeWrite).toHaveBeenCalledTimes(1);
+
+    await rebuildSparkHistory({ coins: [], network });
+    await rebuildSparkHistory({ coins, network });
+    expect(
+      (await getRows()).find(row => row.transactionHash === txid(2)),
+    ).toMatchObject({
+      to: 'recipient',
+      value: '60000',
+      status: ActivityStatus.success,
+    });
+  });
+
   it('does not fetch again when nothing changed', async () => {
     await rebuildSparkHistory({ coins, network, sparkAddress: SPARK_ADDRESS });
     await rebuildSparkHistory({
