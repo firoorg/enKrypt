@@ -433,41 +433,42 @@ const setNetwork = async (network: BaseNetwork) => {
     getOtherSigners(network.signer),
   );
 
-  const selectedAddress = await domainState.getSelectedAddress();
-  if (!isCurrent()) return;
-  if (!network.subNetworks) currentSubNetwork.value = '';
-
-  let selectedAccount = activeAccounts[0];
-  if (selectedAddress) {
-    const found = activeAccounts.find(acc => acc.address === selectedAddress);
-    if (found) selectedAccount = found;
-  }
-
-  accountHeaderData.value = {
-    activeAccounts,
-    inactiveAccounts,
-    selectedAccount,
-    activeBalances: activeAccounts.map(() => '~'),
-    sparkAccount: null,
-  };
-
-  if (network.name === NetworkNames.Firo) firoElectrum.initialize();
-  else if (currentNetwork.value.name === NetworkNames.Firo)
-    firoElectrum.disconnect();
-
-  currentNetwork.value = network;
-  checkAddress(selectedAccount);
-  router.push({ name: 'assets', params: { id: network.name } });
-
-  if (network.name === NetworkNames.Firo) {
-    // Spark address derivation needs the WASM module and key material;
-    // fill it in after the UI is on screen instead of gating first paint.
-    loadSparkAccountInfo(network, selectedAccount?.address);
-  }
-  const tabId = await domainState.getCurrentTabId();
-  // Once a provider change starts, finish it and its storage write in order.
-  // Account lookups and balance requests can still run concurrently.
+  // Read the selection after earlier account writes finish, then keep the
+  // header initialization and provider publication in that same order.
   await networkUpdates.run(async () => {
+    if (!isCurrent()) return;
+    const selectedAddress = await domainState.getSelectedAddress();
+    if (!isCurrent()) return;
+    if (!network.subNetworks) currentSubNetwork.value = '';
+
+    let selectedAccount = activeAccounts[0];
+    if (selectedAddress) {
+      const found = activeAccounts.find(acc => acc.address === selectedAddress);
+      if (found) selectedAccount = found;
+    }
+
+    accountHeaderData.value = {
+      activeAccounts,
+      inactiveAccounts,
+      selectedAccount,
+      activeBalances: activeAccounts.map(() => '~'),
+      sparkAccount: null,
+    };
+
+    if (network.name === NetworkNames.Firo) firoElectrum.initialize();
+    else if (currentNetwork.value.name === NetworkNames.Firo)
+      firoElectrum.disconnect();
+
+    currentNetwork.value = network;
+    checkAddress(selectedAccount);
+    router.push({ name: 'assets', params: { id: network.name } });
+
+    if (network.name === NetworkNames.Firo) {
+      // Spark address derivation needs the WASM module and key material;
+      // fill it in after the UI is on screen instead of gating first paint.
+      loadSparkAccountInfo(network, selectedAccount?.address);
+    }
+    const tabId = await domainState.getCurrentTabId();
     if (isCurrent()) await publishNetwork(network, tabId);
   });
   if (isCurrent()) await updateActiveBalances(network, activeAccounts);
