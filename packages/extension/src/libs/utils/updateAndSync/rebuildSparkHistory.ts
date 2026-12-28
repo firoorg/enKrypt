@@ -282,6 +282,7 @@ const runRebuild = async (
       options,
       detached,
       selfSends,
+      fetchDetails,
     );
   }
   return rows.length === changed.length;

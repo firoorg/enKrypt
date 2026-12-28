@@ -157,6 +157,7 @@ class SparkHistoryState {
     options: ActivityOptions,
     detached: ReadonlySet<string> = new Set(),
     selfSends: ReadonlySet<string> = new Set(),
+    detailsOnly = false,
   ): Promise<void> {
     return withHistoryLock(async () => {
       const [saved, synced] = await Promise.all([
@@ -183,6 +184,12 @@ class SparkHistoryState {
         const hash = newAct.transactionHash;
         const idx = indexByHash.get(hash);
         const existing = idx === undefined ? undefined : activities[idx];
+        // Another tab may have replaced or removed this row during the RPC.
+        if (
+          detailsOnly &&
+          (!existing || existing.timestamp || synced[hash] !== signatures[hash])
+        )
+          return;
         // An evicted row restored after a reorg is older than the retained
         // rows. Don't stamp it with the time of this scan.
         if (!existing && hash in synced && synced[hash] === signatures[hash]) {

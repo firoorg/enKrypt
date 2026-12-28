@@ -368,6 +368,28 @@ describe('rebuildSparkHistory', () => {
     expect(multiGetTransactionByTxid).not.toHaveBeenCalled();
   });
 
+  it('discards details when another tab corrects a receipt and detaches a spend during lookup', async () => {
+    await rebuildSparkHistory({ coins, network });
+    vi.resetModules();
+    const other = await import('../updateAndSync/rebuildSparkHistory');
+    multiGetTransactionByTxid.mockImplementationOnce(async () => {
+      await other.rebuildSparkHistory({
+        coins: [makeCoin(50_000, txid(1))],
+        network,
+      });
+      return { [txid(1)]: makeTx(), [txid(2)]: sparkSpend() };
+    });
+    await rebuildSparkHistory({ coins, network, fetchDetails: true });
+    expect(await getRows()).toMatchObject([
+      { transactionHash: txid(1), value: '50000', timestamp: 0 },
+    ]);
+    expect(
+      await new SparkHistoryState().getSyncedSignatures(sparkOptions),
+    ).toEqual({
+      [txid(1)]: 'in:0:50000',
+    });
+  });
+
   it('ignores old detail snapshots after a receipt changes or a spend detaches', async () => {
     await rebuildSparkHistory({ coins, network });
     const replacement = [makeCoin(50_000, txid(1))];
