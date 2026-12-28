@@ -95,6 +95,7 @@ describe('Spark receive and change addresses', () => {
           to: expected,
           isSparkTransaction: true,
           isMax: false,
+          dust: 10000,
           amount: '1',
           seed,
           lockTime: 1,

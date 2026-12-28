@@ -47,8 +47,9 @@ it.each([
       class {
         onmessage!: (event: unknown) => void;
         terminate() {}
-        postMessage({ seed }: { seed: Uint8Array }) {
+        postMessage({ seed, dust }: { seed: Uint8Array; dust: number }) {
           expect(seed[0]).toBe(1);
+          expect(dust).toBe(10000);
           key.mockResolvedValue(Buffer.alloc(32, 2));
           this.onmessage({ data: { type: 'result', result: { hex: '00' } } });
         }
@@ -56,6 +57,7 @@ it.each([
     );
 
     const spend = await sendFromSparkAddress(networks.bitcoin, recipient, '1', {
+      dust: 10000,
       sender: { address: 'sm1-1-3', diversifier: 3 },
     });
     expect(spend.walletId).toBe('sm1-1-0');

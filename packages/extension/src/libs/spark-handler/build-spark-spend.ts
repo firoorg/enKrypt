@@ -48,6 +48,7 @@ export type BuildSparkSpendRequest = {
   to: string;
   amount: string;
   isMax: boolean;
+  dust: number;
   isSparkTransaction: boolean;
   /** Spark child key, read by the page (see sendFromSparkAddress). */
   seed: Uint8Array;
@@ -149,6 +150,7 @@ type CreateSparkSpendParams = {
   to: string;
   isSparkTransaction: boolean;
   requestedAmount: number;
+  dust: number;
   extraCoins: number;
   /** Balance shown when Max was submitted, before reserving any fee. */
   maxBalance?: number;
@@ -188,6 +190,7 @@ async function createSparkSpend({
   to,
   isSparkTransaction,
   requestedAmount,
+  dust,
   extraCoins,
   maxBalance,
   useFeeEstimate = false,
@@ -454,9 +457,12 @@ async function createSparkSpend({
           feePerInput * selectedSpendCoins.length * FEE_ESTIMATE_BUFFER,
         ) -
         MAX_TRANSPARENT_MARGIN;
-      if (requestedAmount <= 0) {
-        throw new FeeEstimateError('Fee estimate is larger than the balance.');
-      }
+    }
+
+    if (requestedAmount < dust) {
+      if (useFeeEstimate)
+        throw new FeeEstimateError('Fee estimate leaves less than dust.');
+      throw new Error('Not enough balance after fees');
     }
 
     // Everything not sent to the recipient comes back as change. The change
@@ -752,6 +758,13 @@ async function createSparkSpend({
       ),
     );
 
+    // Only a private Max recipient has the actual fee deducted by WASM.
+    const recipientAmount = feeFromAmount
+      ? requestedAmount - fee
+      : requestedAmount;
+    if (recipientAmount < dust)
+      throw new Error('Not enough balance after fees');
+
     const serializedSpendBytes = new Uint8Array(
       Module.HEAPU8.buffer,
       serializedSpend,
@@ -817,10 +830,7 @@ async function createSparkSpend({
       hex: finalTx,
       selectedTags: selectedSpendCoins.map(coin => coin.tag),
       fee,
-      recipientAmount:
-        isSparkTransaction && feeFromAmount
-          ? requestedAmount - fee
-          : requestedAmount,
+      recipientAmount,
     };
   } finally {
     cleanup();
@@ -855,6 +865,7 @@ export async function buildSparkSpend(
     to,
     amount,
     isMax,
+    dust,
     isSparkTransaction,
     seed: seedBytes,
     lockTime,
@@ -876,6 +887,7 @@ export async function buildSparkSpend(
     networkInfo,
     to,
     isSparkTransaction,
+    dust,
     maxBalance: isMax ? requestedAmount : undefined,
     onProgress,
   };
@@ -898,6 +910,8 @@ export async function buildSparkSpend(
     // No usable estimate: build once to learn the fee, then build for real.
     const probe = await createSparkSpendWithFeeRetry({
       ...baseParams,
+      // This probe is never sent and may need a smaller test amount.
+      dust: 1,
       requestedAmount:
         requestedAmount -
         Math.min(MAX_PROBE_RESERVE, Math.floor(requestedAmount / 2)),

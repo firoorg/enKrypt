@@ -28,6 +28,7 @@ export const isCurrentSparkSpend = async (spend: PreparedSparkSpend) =>
 export type SendFromSparkAddressOptions = {
   sender: BuildSparkSpendRequest['sender'];
   isMax?: boolean;
+  dust: number;
   onProgress?: (progress: SparkSpendProgress) => void;
   /** Aborting stops the worker and rejects with the abort reason. */
   signal?: AbortSignal;
@@ -41,7 +42,13 @@ export async function sendFromSparkAddress(
   networkInfo: bitcoin.Network,
   to: string,
   amount: string,
-  { sender, isMax = false, onProgress, signal }: SendFromSparkAddressOptions,
+  {
+    sender,
+    isMax = false,
+    dust,
+    onProgress,
+    signal,
+  }: SendFromSparkAddressOptions,
 ): Promise<PreparedSparkSpend> {
   signal?.throwIfAborted();
   const isSparkTransaction = await isSparkAddress(to);
@@ -106,6 +113,7 @@ export async function sendFromSparkAddress(
       to,
       amount,
       isMax,
+      dust,
       isSparkTransaction,
       seed,
       lockTime,

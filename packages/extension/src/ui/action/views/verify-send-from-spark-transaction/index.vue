@@ -135,7 +135,7 @@ import {
   SparkSpendProgress,
 } from '@/libs/spark-handler';
 import { reserveSparkSpend } from '@/libs/utils/updateAndSync/markCoinsAsPendingSpent';
-import { fromBase } from '@enkryptcom/utils';
+import { fromBase, toBase } from '@enkryptcom/utils';
 import BigNumber from 'bignumber.js';
 import { BaseNetwork } from '@/types/base-network';
 import FiroAPI from '@/providers/bitcoin/libs/api-firo';
@@ -299,6 +299,9 @@ const startBuild = async () => {
             diversifier: txData.diversifier,
           },
           isMax: txData.isMax,
+          dust: Number(
+            toBase(network.value.dust.toString(), network.value.decimals),
+          ),
           onProgress: onBuildProgress,
           signal: buildAbort.signal,
         },

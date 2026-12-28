@@ -58,6 +58,7 @@ const build = (amount: string, to: string, isMax = true) =>
       to,
       amount,
       isMax,
+      dust: 10000,
       isSparkTransaction: to === address,
       seed,
       lockTime: 1,
@@ -84,4 +85,22 @@ it('still sends typed amounts and private Max from the current balance', async (
   expect(typed.recipientAmount).toBe(2_000_000);
   const sent = await build('0.05', address);
   expect(sent.recipientAmount + sent.fee).toBe(5_000_000);
+});
+
+it.each([
+  [address, undefined],
+  [transparent, undefined],
+  [transparent, 3500],
+] as const)('rejects Max below dust after fees (%s, %s)', async (to, rate) => {
+  await fund(10_000, rate);
+  await expect(build('0.0001', to)).rejects.toThrow(
+    'Not enough balance after fees',
+  );
+});
+
+it('allows exact dust, probing when a cached fee would undershoot', async () => {
+  await fund(13_403);
+  expect((await build('0.00013403', address)).recipientAmount).toBe(10_000);
+  await fund(14_471, 4500);
+  expect((await build('0.00014471', transparent)).recipientAmount).toBe(10_000);
 });
