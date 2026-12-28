@@ -70,11 +70,8 @@ export class KeyRingBase {
   getKeysObject(): Promise<{ [key: string]: EnkryptAccount }> {
     return this.#keyring.getKeysObject();
   }
-  getPrivateKey(seed: Buffer) {
-    return this.#keyring.getPrivateKey(seed);
-  }
-  getSavedMnemonic(password: string) {
-    return this.#keyring.getSavedMnemonic(password);
+  getSparkSpendKey(): Promise<string> {
+    return this.#keyring.getSparkSpendKey();
   }
   addHWAccount(account: HWWalletAdd): Promise<EnkryptAccount> {
     return this.#keyring.addHWAccount(account);

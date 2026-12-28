@@ -135,7 +135,7 @@ import BigNumber from 'bignumber.js';
 import { BaseNetwork } from '@/types/base-network';
 import FiroAPI from '@/providers/bitcoin/libs/api-firo';
 import { isFiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/errors';
-import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
+import { hasSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
 import SparkUnlockDialog from './components/spark-unlock-dialog.vue';
 import { getSparkHistoryOptions } from '@/libs/utils/spark-history';
 
@@ -240,7 +240,6 @@ const totalText = computed(() =>
 const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-const firoWallet = new BaseFiroWallet();
 const isUnlockOpen = ref(false);
 let afterUnlock: (() => void) | null = null;
 
@@ -267,7 +266,7 @@ const onUnlockCancel = () => {
 
 /** Builds once the secret is there; asks for the password first if not. */
 const startBuild = async () => {
-  if (!(await firoWallet.hasSecret())) {
+  if (!(await hasSparkSpendKey())) {
     askForPassword(startBuild);
     return;
   }
@@ -336,7 +335,7 @@ const sendAction = async () => {
   try {
     isProcessing.value = true;
     // The secret needed for coin sync may have expired during a long build.
-    if (!(await firoWallet.hasSecret())) {
+    if (!(await hasSparkSpendKey())) {
       isProcessing.value = false;
       askForPassword(sendAction);
       return;

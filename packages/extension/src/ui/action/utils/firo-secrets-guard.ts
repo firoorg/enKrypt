@@ -1,13 +1,10 @@
 import router from '@action/router';
-import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
+import { hasSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
 import { isFiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/errors';
-
-const wallet = new BaseFiroWallet();
 
 /**
  * Opens the password (lock) screen so the user can re-enter their password.
- * The background unlock handler re-derives and stores the Firo wallet secret,
- * restoring pubkeys/keys for all Firo/Spark operations.
+ * Unlocking allows the background to derive the Spark key on demand.
  */
 export const openUnlockScreenToRestoreKeys = (): void => {
   const current = router.currentRoute.value.name;
@@ -23,7 +20,7 @@ export const openUnlockScreenToRestoreKeys = (): void => {
  * password screen so the user can restore it and returns false.
  */
 export const ensureFiroSecrets = async (): Promise<boolean> => {
-  if (await wallet.hasSecret()) return true;
+  if (await hasSparkSpendKey()) return true;
   openUnlockScreenToRestoreKeys();
   return false;
 };

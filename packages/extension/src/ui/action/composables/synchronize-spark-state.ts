@@ -7,7 +7,7 @@ import {
   SyncedSparkCoin,
 } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
 import { handleFiroSecretsError } from '@action/utils/firo-secrets-guard';
-import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
+import { getSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
 
 export const useSynchronizeSparkState = (
   networkRef: Ref<BaseNetwork>,
@@ -30,8 +30,7 @@ export const useSynchronizeSparkState = (
       let worker: Worker | undefined;
 
       const scanCoins = async () => {
-        // The worker cannot access secret storage. getSecret throws when locked.
-        const seed = new Uint8Array(await new BaseFiroWallet().getSecret());
+        const seed = new Uint8Array(await getSparkSpendKey());
         if (!active) return;
 
         const scanner = new Worker(

@@ -2,6 +2,7 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { isSparkAddress } from '@/providers/bitcoin/libs/utils';
 import { createAsyncLock } from '@/libs/utils/async-mutex';
 import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
+import { getSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
 // Type-only: the build code itself runs in the spend worker.
 import type {
   BuildSparkSpendMessage,
@@ -35,13 +36,13 @@ export async function sendFromSparkAddress(
   signal?.throwIfAborted();
   const isSparkTransaction = await isSparkAddress(to);
   signal?.throwIfAborted();
-  // Read here, not in the worker: a worker cannot reach the secret storage.
+  // The worker cannot access the background keyring.
   // Throws FiroSecretsRequiredError when locked, so the page can ask for the
   // password before any work starts.
   const wallet = new BaseFiroWallet();
-  const seed = new Uint8Array(await wallet.getSecret());
-  signal?.throwIfAborted();
   const lockTime = await wallet.getTipHeight();
+  signal?.throwIfAborted();
+  const seed = new Uint8Array(await getSparkSpendKey());
   signal?.throwIfAborted();
 
   const worker = new Worker(
@@ -88,6 +89,6 @@ export async function sendFromSparkAddress(
       seed,
       lockTime,
     };
-    worker.postMessage(request);
+    worker.postMessage(request, [seed.buffer]);
   });
 }

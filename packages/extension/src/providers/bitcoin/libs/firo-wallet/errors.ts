@@ -1,10 +1,6 @@
 export const FIRO_SECRETS_REQUIRED = 'FIRO_SECRETS_REQUIRED';
 
-/**
- * Thrown when an operation needs the Firo wallet secret (seed/pubkeys) but it
- * is not in storage (it is cleared on lock and on background restarts). The
- * UI reacts by opening the password screen; unlocking re-derives the secret.
- */
+/** The background keyring must be unlocked before accessing the Spark key. */
 export class FiroSecretsRequiredError extends Error {
   constructor() {
     super(

@@ -146,13 +146,5 @@ class PublicKeyRing {
 
     return alreadyExists;
   }
-
-  async getPrivateKey(seed: Buffer) {
-    return this.#keyring.getPrivateKey(seed);
-  }
-
-  getSavedMnemonic(password: string) {
-    return this.#keyring.getSavedMnemonic(password);
-  }
 }
 export default PublicKeyRing;

@@ -1,10 +1,10 @@
 import { unref, type MaybeRef } from 'vue';
 import { BaseNetwork } from '@/types/base-network';
-import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
-import { NetworkNames } from '@enkryptcom/types/dist';
+import { getSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
+import { getAccountsByNetworkName } from '@/libs/utils/accounts';
+import { getSparkState } from '@/libs/spark-handler/generateSparkWallet';
+import { NetworkNames } from '@enkryptcom/types';
 import { handleFiroSecretsError } from '@action/utils/firo-secrets-guard';
-
-const wallet = new BaseFiroWallet();
 
 export async function getSparkAddress(
   network: MaybeRef<BaseNetwork>,
@@ -24,7 +24,16 @@ export async function getSparkAddress(
   const displayAddress = selectedNetwork.displayAddress(selectedAddressData);
 
   try {
-    return await wallet.getSparkAddressAsync(displayAddress);
+    const accounts = await getAccountsByNetworkName(NetworkNames.Firo);
+    const account = accounts.find(
+      a => selectedNetwork.displayAddress(a.address) === displayAddress,
+    );
+    if (!account) return null;
+    const state = await getSparkState(
+      await getSparkSpendKey(),
+      account.pathIndex,
+    );
+    return state?.defaultAddress;
   } catch (error) {
     if (!handleFiroSecretsError(error)) {
       console.error('Failed to get spark address:', error);

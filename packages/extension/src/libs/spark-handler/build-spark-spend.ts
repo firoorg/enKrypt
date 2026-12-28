@@ -48,7 +48,7 @@ export type BuildSparkSpendRequest = {
   amount: string;
   isMax: boolean;
   isSparkTransaction: boolean;
-  /** Wallet seed, read by the page (see sendFromSparkAddress). */
+  /** Spark child key, read by the page (see sendFromSparkAddress). */
   seed: Uint8Array;
   /** Chain tip height, set as nLockTime (see sendFromSparkAddress). */
   lockTime: number;
@@ -140,7 +140,7 @@ const buildFinalSparkSpendTransaction = ({
 
 type CreateSparkSpendParams = {
   Module: WasmModule;
-  /** Wallet seed, read once per send (see buildSparkSpend). */
+  /** Spark child key, read once per send (see buildSparkSpend). */
   seed: Buffer;
   lockTime: number;
   networkInfo: bitcoin.Network;
@@ -843,10 +843,8 @@ export async function buildSparkSpend(
   onProgress: (progress: SparkSpendProgress) => void,
 ): Promise<SendFromSparkAddressResult> {
   const requestedAmount = getRequestedAmount(amount);
-  // The page reads the seed once per send and passes it in: a worker cannot
-  // reach the secret storage. Every build of this send (fee retries, the
-  // max-send probe) reuses it, so a secret cleared while an earlier build was
-  // proving cannot fail a later one.
+  // The page passes the Spark child key once for this send. Fee retries
+  // and the max-send probe reuse it until the worker terminates.
   const seed = Buffer.from(seedBytes);
   const baseParams = {
     Module,

@@ -23,7 +23,6 @@ import { MassaSigner } from "@enkryptcom/signer-massa";
 import assert from "assert";
 import configs from "./configs";
 import { pathParser } from "./utils";
-import * as bip32 from "bip32";
 
 class KeyRing {
   #storage: Storage;
@@ -200,24 +199,17 @@ class KeyRing {
     await this.#storage.set(configs.STORAGE_KEYS.PATH_INDEXES, pathIndexes);
   }
 
-  async getPrivateKey(seed: Buffer) {
-    const basePath = "m/44'/136'/0'/6/1";
-
-    const root = bip32.fromSeed(seed);
-    const child = root.derivePath(basePath);
-
-    const privateKey = child!.privateKey!.toString("hex");
-
-    return { pk: privateKey };
-  }
-
-  async getSavedMnemonic(password: string) {
-    const encrypted = await this.#storage.get(
-      configs.STORAGE_KEYS.ENCRYPTED_MNEMONIC,
+  // Spark uses a single fixed child key. Background sync must not refresh
+  // the auto-lock timer or release a key if the wallet locked during derivation.
+  async getSparkSpendKey(): Promise<string> {
+    assert(!this.#isLocked, Errors.KeyringErrors.Locked);
+    const mnemonic = this.#mnemonic;
+    const key = await this.#signers[SignerType.secp256k1btc].generate(
+      mnemonic,
+      "m/44'/136'/0'/6/1",
     );
-    assert(encrypted, Errors.KeyringErrors.NotInitialized);
-    const decryptedEntropy = await decrypt(encrypted, password);
-    return entropyToMnemonic(decryptedEntropy);
+    assert(this.#mnemonic === mnemonic, Errors.KeyringErrors.Locked);
+    return key.privateKey;
   }
 
   async sign(msgHash: string, options: SignOptions): Promise<string> {

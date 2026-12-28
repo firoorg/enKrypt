@@ -1,0 +1,41 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import type { EnkryptAccount } from '@enkryptcom/types';
+import { getAccountsByNetworkName } from '@/libs/utils/accounts';
+import { getSparkAddress } from '@action/composables/get-spark-address';
+import { getSparkSpendKey } from '../libs/firo-wallet/spark-key';
+import firo from '../networks/firo';
+
+vi.mock('@/libs/utils/accounts', () => ({ getAccountsByNetworkName: vi.fn() }));
+vi.mock('@action/utils/firo-secrets-guard', () => ({
+  handleFiroSecretsError: () => false,
+}));
+vi.mock('../libs/firo-wallet/spark-key', () => ({ getSparkSpendKey: vi.fn() }));
+vi.mock('../libs/electrum-client/electrum-client', () => ({
+  firoElectrum: {},
+}));
+
+describe('Spark receive address', () => {
+  it('uses the registered path index for raw and displayed addresses, including beyond the old scan window', async () => {
+    const address =
+      '0x021aa21d5f77b1be591d0a0a847cb7412a344f4e768b93d55b3eeab3b7e8a4a252';
+    vi.mocked(getAccountsByNetworkName).mockResolvedValue([
+      { address, pathIndex: 40 } as EnkryptAccount,
+    ]);
+    // Historical test vector, also exercised in keyring/tests/spark-key.test.ts.
+    vi.mocked(getSparkSpendKey).mockResolvedValue(
+      Buffer.from(
+        'b0683c1e3c798a3d6171b3673a588e01fe7059e8ee41da5c908adbbaa3e518f5',
+        'hex',
+      ),
+    );
+    const expected =
+      'sm1ns9kelrrcy9r90n5ghuqrwzk0ad24drvdf9x0jfpavrucjnnrp2e7mrdarzcsms2qvd3p42hzm3v9cng545ukzwhuddp6w2wf3n8vdphe5favm638yzq3pa2nwegwh5vmjjst0cl4fgle';
+    await expect(getSparkAddress(firo, 'unknown')).resolves.toBeNull();
+    expect(getSparkSpendKey).not.toHaveBeenCalled();
+    await expect(getSparkAddress(firo, address)).resolves.toBe(expected);
+    await expect(
+      getSparkAddress(firo, firo.displayAddress(address)),
+    ).resolves.toBe(expected);
+  });
+});

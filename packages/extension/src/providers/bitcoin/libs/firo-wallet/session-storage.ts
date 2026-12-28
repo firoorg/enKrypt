@@ -1,3 +1,5 @@
+import BrowserStorage from '@/libs/common/browser-storage';
+import { InternalStorageNamespace } from '@/types/provider';
 import type { BrowserStorageArea } from '@enkryptcom/types';
 
 type ExtensionGlobal = {
@@ -5,13 +7,15 @@ type ExtensionGlobal = {
   chrome?: { storage?: { session?: BrowserStorageArea } };
 };
 
-/** The extension's session storage: kept in memory and never written to disk.
- * Read from globalThis, not webextension-polyfill, because the polyfill throws
- * when imported in the Spark workers, which load the Firo wallet. Undefined in
- * a worker and on Firefox before 115. */
-export const getSessionStorageArea = (): BrowserStorageArea | undefined => {
+/** Older builds cached a mnemonic and seed (plus a now unused balance)
+ * in this dedicated namespace. Delete both copies on background startup. */
+export const clearLegacyFiroStorage = async () => {
   const extension = globalThis as ExtensionGlobal;
-  return (
-    extension.browser?.storage?.session ?? extension.chrome?.storage?.session
-  );
+  const session =
+    extension.browser?.storage?.session ?? extension.chrome?.storage?.session;
+  const namespace = InternalStorageNamespace.firoWallet;
+  await Promise.all([
+    new BrowserStorage(namespace).clear(),
+    session?.remove(namespace),
+  ]);
 };

@@ -4,8 +4,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { BrowserStorageArea } from '@enkryptcom/types';
 import BrowserStorage from '@/libs/common/browser-storage';
 import { InternalStorageNamespace } from '@/types/provider';
-import configs from '@/providers/bitcoin/libs/firo-wallet/configs';
-import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
+import { InternalMethods } from '@/types/messenger';
+import sendUsingInternalMessengers from '@/libs/messenger/internal-messenger';
+import { clearLegacyFiroStorage } from '../libs/firo-wallet/session-storage';
+import {
+  getSparkSpendKey,
+  hasSparkSpendKey,
+} from '../libs/firo-wallet/spark-key';
 import { isFiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/errors';
 
 const { createMemoryArea, diskArea } = vi.hoisted(() => {
@@ -43,87 +48,66 @@ vi.mock('@/libs/common/browser-storage', async () => {
   };
 });
 
-vi.mock('@/providers/bitcoin/libs/electrum-client/electrum-client', () => ({
-  firoElectrum: {},
-}));
-vi.mock('@/libs/spark-handler/generateSparkWallet', () => ({
-  getSparkState: vi.fn(),
-}));
+vi.mock('@/libs/messenger/internal-messenger', () => ({ default: vi.fn() }));
 
-const MNEMONIC =
-  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-const SECRET_KEY = configs.STORAGE_KEYS.FIRO_WALLET_SECRET;
+const send = vi.mocked(sendUsingInternalMessengers);
+const namespace = InternalStorageNamespace.firoWallet;
+const diskStorage = new BrowserStorage(namespace);
+const secret = { secret: 'legacy mnemonic', seed: 'legacy seed' };
 
-const diskStorage = new BrowserStorage(InternalStorageNamespace.firoWallet);
-
-describe('BaseFiroWallet secret storage', () => {
+describe('Firo secret lifecycle', () => {
   let session: ReturnType<typeof createMemoryArea>;
 
   beforeEach(async () => {
     session = createMemoryArea();
     vi.stubGlobal('chrome', { storage: { session } });
-    await diskStorage.remove(SECRET_KEY);
+    await diskStorage.clear();
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.clearAllMocks();
   });
 
-  it('keeps the secret in session storage, not on disk', async () => {
-    await new BaseFiroWallet().setSecret(MNEMONIC);
-
-    const stored = session.data[InternalStorageNamespace.firoWallet];
-    expect(stored[SECRET_KEY].secret).toBe(MNEMONIC);
-    expect(await diskStorage.get(SECRET_KEY)).toBeNull();
+  it('removes both legacy copies on startup', async () => {
+    await diskStorage.set('firo_wallet_secret', secret);
+    await session.set({ [namespace]: { firo_wallet_secret: secret } });
+    await clearLegacyFiroStorage();
+    expect(session.data[namespace]).toBeUndefined();
+    expect(diskArea.data[namespace]).toBeUndefined();
   });
 
-  it('reads the secret from session storage in another instance', async () => {
-    await new BaseFiroWallet().setSecret(MNEMONIC);
-    const wallet = new BaseFiroWallet();
-
-    expect(await wallet.hasSecret()).toBe(true);
-    expect((await wallet.getSecret()).length).toBe(64);
+  it('ignores stale secrets and checks the background on every request', async () => {
+    await diskStorage.set('firo_wallet_secret', secret);
+    await session.set({ [namespace]: { firo_wallet_secret: secret } });
+    send.mockResolvedValueOnce({ result: 'true' }).mockResolvedValueOnce({});
+    expect(await hasSparkSpendKey()).toBe(false);
+    expect(
+      isFiroSecretsRequiredError(await getSparkSpendKey().catch(e => e)),
+    ).toBe(true);
+    expect(send.mock.calls.map(([req]) => req.method)).toEqual([
+      InternalMethods.isLocked,
+      InternalMethods.getSparkSpendKey,
+    ]);
   });
 
-  it('removes a copy an earlier version left on disk', async () => {
-    await diskStorage.set(SECRET_KEY, { secret: MNEMONIC, seed: 'old' });
-
-    await new BaseFiroWallet().clearSecret();
-    expect(await diskStorage.get(SECRET_KEY)).toBeNull();
-
-    await diskStorage.set(SECRET_KEY, { secret: MNEMONIC, seed: 'old' });
-    await new BaseFiroWallet().setSecret(MNEMONIC);
-    expect(await diskStorage.get(SECRET_KEY)).toBeNull();
-  });
-
-  it('does not use a copy left on disk', async () => {
-    await diskStorage.set(SECRET_KEY, { secret: MNEMONIC, seed: 'old' });
-    expect(await new BaseFiroWallet().hasSecret()).toBe(false);
-  });
-
-  it('asks for the password after the secret is cleared', async () => {
-    const wallet = new BaseFiroWallet();
-    await wallet.setSecret(MNEMONIC);
-    await wallet.clearSecret();
-
-    expect(await wallet.hasSecret()).toBe(false);
-    const error = await wallet.getSecret().catch(e => e);
-    expect(isFiroSecretsRequiredError(error)).toBe(true);
-  });
-
-  it('keeps the secret on disk as before without session storage', async () => {
-    // Firefox before 115 has no session storage.
-    vi.unstubAllGlobals();
-    vi.stubGlobal('chrome', undefined);
-    vi.stubGlobal('browser', undefined);
-    const wallet = new BaseFiroWallet();
-
-    await wallet.setSecret(MNEMONIC);
-    expect((await diskStorage.get(SECRET_KEY)).secret).toBe(MNEMONIC);
-    expect(await wallet.hasSecret()).toBe(true);
-
-    await wallet.clearSecret();
-    expect(await diskStorage.get(SECRET_KEY)).toBeNull();
-    expect(await wallet.hasSecret()).toBe(false);
-  });
+  it.each([true, false])(
+    'never writes a secret with session support %s',
+    async hasSession => {
+      if (!hasSession) vi.stubGlobal('chrome', undefined);
+      await clearLegacyFiroStorage();
+      const key = Buffer.alloc(32, 1);
+      send
+        .mockResolvedValueOnce({ result: 'false' })
+        .mockResolvedValueOnce({
+          result: JSON.stringify('0x' + key.toString('hex')),
+        });
+      expect(await hasSparkSpendKey()).toBe(true);
+      expect(await getSparkSpendKey()).toEqual(key);
+      expect(session.data[namespace]).toBeUndefined();
+      expect(diskArea.data[namespace]).toBeUndefined();
+      send.mockResolvedValueOnce({});
+      await expect(getSparkSpendKey()).rejects.toThrow(/FIRO_SECRETS_REQUIRED/);
+    },
+  );
 });
