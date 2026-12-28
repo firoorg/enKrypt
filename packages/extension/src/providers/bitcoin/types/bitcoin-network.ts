@@ -28,7 +28,7 @@ const privateBalanceResolvers: Record<string, PrivateBalanceResolver> = {
   FIRO: calculateCurrentSparkBalance,
 };
 
-const getFormattedBalanceTotal = async ({
+const getBalanceTotal = async ({
   networkName,
   publicBalance,
   decimals,
@@ -48,7 +48,7 @@ const getFormattedBalanceTotal = async ({
     .plus(privateBalanceFormatted)
     .toString();
 
-  return formatFloatingPointValue(totalBalance).value;
+  return totalBalance;
 };
 
 export enum PaymentType {
@@ -159,7 +159,7 @@ export class BitcoinNetwork extends BaseNetwork {
     const usdBalance = new BigNumber(userBalance).times(
       marketData[0]?.current_price ?? 0,
     );
-    const balanceTotal = await getFormattedBalanceTotal({
+    const balanceTotal = await getBalanceTotal({
       networkName: this.currencyName,
       publicBalance: userBalance,
       decimals: this.decimals,
