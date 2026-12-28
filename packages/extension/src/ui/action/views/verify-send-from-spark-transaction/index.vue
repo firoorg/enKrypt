@@ -348,7 +348,7 @@ const sendAction = async () => {
     const txActivity: Activity = {
       from: network.value.displayAddress(txData.fromAddress),
       to: txData.toAddress,
-      isIncoming: txData.fromAddress === txData.toAddress,
+      isIncoming: false,
       network: network.value.name,
       status: ActivityStatus.pending,
       timestamp: new Date().getTime(),
@@ -378,7 +378,12 @@ const sendAction = async () => {
     }
     const built = builtTx.value;
     if (!built) throw new Error('Transaction data is undefined');
-    txActivity.value = String(built.recipientAmount);
+    // A self-send only debits the fee, matching reconstructed Spark history.
+    txActivity.value = String(
+      txData.fromAddress === txData.toAddress
+        ? built.fee
+        : built.recipientAmount,
+    );
 
     await sparkSendLock.run(async () => {
       const { hex: rawTx, selectedTags } = built;
