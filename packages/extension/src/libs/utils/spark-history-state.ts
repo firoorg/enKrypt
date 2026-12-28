@@ -61,8 +61,7 @@ class SparkHistoryState {
     });
   }
 
-  // Rows the sync made before are replaced; rows the send page saved keep
-  // everything but the status, since only they know the real recipient.
+  // Keep recipients recorded by the send page when refreshing the status.
   async upsertSyncedActivities(
     activity: Activity[],
     signatures: Record<string, string>,
@@ -91,6 +90,12 @@ class SparkHistoryState {
           existing.type === ActivityType.spark_transaction || hash in synced;
         if (!isSyncRow) {
           existing.status = newAct.status;
+          // Older self-sends were recorded as receipts of the full amount.
+          // A matching spend proves the wallet paid only the net debit.
+          if (existing.isIncoming && !newAct.isIncoming) {
+            existing.isIncoming = false;
+            existing.value = newAct.value;
+          }
           return;
         }
         activities[idx] = newAct;

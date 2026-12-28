@@ -201,6 +201,7 @@ const runRebuild = async ({
     // Rebuilt before and only pushed out by the 500 entry limit.
     if (!savedRow) return signatures[entry.txid] !== getEntrySignature(entry);
     if (savedRow.status !== ActivityStatus.success) return true;
+    if (savedRow.isIncoming && !entry.isIncoming) return true;
     const isSyncRow =
       savedRow.type === ActivityType.spark_transaction ||
       entry.txid in signatures;

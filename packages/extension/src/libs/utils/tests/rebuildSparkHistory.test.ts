@@ -329,6 +329,47 @@ describe('rebuildSparkHistory', () => {
     expect(send?.value).toBe(String(100_000 - 30_000 - 10_000));
   });
 
+  it.each([ActivityStatus.pending, ActivityStatus.success])(
+    'corrects a %s self-send to the fee paid by the wallet',
+    async status => {
+      const self = [
+        makeCoin(100_000, txid(1), txid(2)),
+        makeCoin(90_000, txid(2)),
+      ];
+      const row = buildSparkActivity(
+        findEntry(self, txid(2)),
+        sparkSpend(0.0001),
+        network,
+        SPARK_ADDRESS,
+      );
+      await new SparkHistoryState().addActivities(
+        [
+          {
+            ...row,
+            to: SPARK_ADDRESS,
+            isIncoming: true,
+            value: '60000',
+            status,
+          },
+        ],
+        sparkOptions,
+      );
+      await rebuildSparkHistory({
+        coins: self,
+        network,
+        sparkAddress: SPARK_ADDRESS,
+      });
+      expect(
+        (await getRows()).find(r => r.transactionHash === txid(2)),
+      ).toMatchObject({
+        to: SPARK_ADDRESS,
+        isIncoming: false,
+        value: '10000',
+        status: ActivityStatus.success,
+      });
+    },
+  );
+
   it('keeps the recipient the send page saved', async () => {
     await new SparkHistoryState().addActivities(
       [
