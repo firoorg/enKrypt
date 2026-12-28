@@ -1,7 +1,6 @@
 import { ref, watch, Ref } from 'vue';
 import { NetworkNames } from '@enkryptcom/types';
 import { startCoinSetSync } from '@/libs/utils/updateAndSync/updateCoinSet';
-import { appendCoinSetUpdates } from '@/libs/utils/updateAndSync/handleCoinSetUpdates';
 import { BaseNetwork } from '@/types/base-network';
 import {
   markCoinsAsUsed,
@@ -111,10 +110,9 @@ export const useSynchronizeSparkState = (
       isTagFetchPending.value = true;
 
       const stopCoinSetSyncFn = startCoinSetSync({
-        onUpdate: async updates => {
+        onUpdate: () => {
           isCoinFetchPending.value = true;
           isTagFetchPending.value = true;
-          await appendCoinSetUpdates(updates);
           synchronizeWorker();
           coinSyncFinished.value = true;
           tagSyncFinished.value = true;

@@ -10,25 +10,9 @@ export type StoredAnonymitySet = {
   setHash: string;
 };
 
-export type StoredCoin = {
-  coin: string[];
-  setId?: number;
-  tag?: string;
-};
-
-export type CoinSetUpdateResult = {
-  setId: number;
-  blockHash: string;
-  setHash: string;
-  newCoins: string[][];
-  containsMyCoins: boolean;
-  matchedCoins: string[][];
-};
-
 export type CoinSetSyncOptions = {
   intervalMs?: number;
-  onUpdate?: (results: CoinSetUpdateResult[]) => void | Promise<void>;
-  onMyCoinDetected?: (result: CoinSetUpdateResult) => void;
+  onUpdate?: () => void | Promise<void>;
   onError?: (error: unknown) => void;
   onComplete?: () => void;
 };
@@ -36,151 +20,103 @@ export type CoinSetSyncOptions = {
 const wallet = new BaseFiroWallet();
 const db = new IndexedDBHelper();
 
-const getMyCoinHashes = async (): Promise<Set<string>> => {
-  try {
-    const myCoins = await db.readData<StoredCoin[]>(DB_DATA_KEYS.myCoins);
-    if (!Array.isArray(myCoins)) {
-      return new Set();
-    }
-    return new Set(
-      myCoins
-        .map(entry => entry?.coin?.[0])
-        .filter(
-          (hash): hash is string => typeof hash === 'string' && hash.length > 0,
-        ),
-    );
-  } catch (error) {
-    console.warn(
-      'updateCoinSet:getMyCoinHashes',
-      'Failed to read myCoins',
-      error,
-    );
-    return new Set();
-  }
-};
-
-const fetchNewCoinsForSet = async (
+const fetchCoinsForSet = async (
   setId: number,
   meta: AnonymitySetMetaModel,
-  localSet: StoredAnonymitySet | undefined,
-): Promise<{ coins: string[][]; isFullReplacement: boolean }> => {
-  const localCoinsCount = localSet?.coins?.length ?? 0;
+  local?: StoredAnonymitySet,
+) => {
+  const sector = async (start: number, end: number) => {
+    const { coins } = await wallet.fetchAnonymitySetSector(
+      setId,
+      meta.blockHash,
+      start,
+      end,
+    );
+    if (
+      !Array.isArray(coins) ||
+      coins.length !== end - start ||
+      coins.some(
+        coin =>
+          !Array.isArray(coin) ||
+          typeof coin[0] !== 'string' ||
+          !coin[0] ||
+          typeof coin[1] !== 'string' ||
+          !coin[1] ||
+          typeof coin[2] !== 'string',
+      )
+    ) {
+      throw new Error('Incomplete Spark anonymity set');
+    }
+    return coins;
+  };
 
-  console.debug('===>>>localCoinsCount', localCoinsCount);
-
-  console.debug('===>>>Meta for set', meta, localCoinsCount);
-
-  if (!localSet || meta.size <= localCoinsCount) {
-    const [firstChunk, secondChunk] = await Promise.all([
-      wallet.fetchAnonymitySetSector(
-        setId,
-        meta.blockHash,
-        0,
-        Math.floor(meta.size / 2),
-      ),
-      wallet.fetchAnonymitySetSector(
-        setId,
-        meta.blockHash,
-        Math.floor(meta.size / 2),
-        meta.size,
-      ),
-    ]);
-    const coins = [...firstChunk.coins, ...secondChunk.coins];
-    return { coins, isFullReplacement: true };
+  // Newest coins come first. Check the boundary before reusing the tail.
+  if (local?.coins.length && meta.size > local.coins.length) {
+    const count = meta.size - local.coins.length;
+    const prefix = await sector(0, count + 1);
+    if (prefix[count]?.every((value, i) => value === local.coins[0]?.[i])) {
+      return prefix.slice(0, count).concat(local.coins);
+    }
   }
-
-  const sector = await wallet.fetchAnonymitySetSector(
-    setId,
-    meta.blockHash,
-    0,
-    meta.size - localCoinsCount,
-  );
-
-  const coins = sector.coins ?? [];
-  return { coins, isFullReplacement: false };
+  const middle = Math.floor(meta.size / 2);
+  if (!middle) return sector(0, meta.size);
+  const chunks = await Promise.all([
+    sector(0, middle),
+    sector(middle, meta.size),
+  ]);
+  return chunks.flat();
 };
 
-export const syncCoinSetsOnce = async (): Promise<CoinSetUpdateResult[]> => {
-  const [remoteMetas, localSets, myCoinHashes] = await Promise.all([
+export const syncCoinSetsOnce = async (): Promise<boolean> => {
+  const [remoteMetas, localSets] = await Promise.all([
     wallet.getAllSparkAnonymitySetMeta(),
     getSetsFromDb(),
-    getMyCoinHashes(),
     syncTagsOnce(),
   ]);
 
-  if (!Array.isArray(remoteMetas) || remoteMetas.length === 0) {
-    return [];
+  if (!Array.isArray(remoteMetas) || !remoteMetas.length) {
+    throw new Error('Missing Spark anonymity sets');
   }
 
-  const updatesList = await Promise.all(
-    remoteMetas.map(async (remoteMeta, index) => {
-      const setId = index + 1;
-      const localSet = localSets[index];
-
-      const hasLocalSet = Boolean(localSet);
-      const localCoinCount = localSet?.coins?.length ?? 0;
-
-      if (hasLocalSet) {
-        const hashesMatch = remoteMeta.setHash === localSet!.setHash;
-        const sizesMatch = remoteMeta.size === localCoinCount;
-
-        if (hashesMatch && sizesMatch) {
-          return null;
-        }
+  const sets = await Promise.all(
+    remoteMetas.map(async (meta, index) => {
+      if (
+        !Number.isSafeInteger(meta.size) ||
+        meta.size <= 0 ||
+        !meta.blockHash ||
+        typeof meta.setHash !== 'string'
+      ) {
+        throw new Error('Invalid Spark anonymity set metadata');
+      }
+      const local = localSets[index];
+      if (
+        local?.setHash === meta.setHash &&
+        local.blockHash === meta.blockHash &&
+        local.coins.length === meta.size
+      ) {
+        return local;
       }
 
-      const { coins: newCoins, isFullReplacement } = await fetchNewCoinsForSet(
-        setId,
-        remoteMeta,
-        localSet,
-      ).catch(error => {
-        console.warn('syncCoinSetsOnce:fetchNewCoinsForSet', error);
-        return { coins: [], isFullReplacement: false };
-      });
-
-      if (!newCoins.length) {
-        return null;
+      const coins = await fetchCoinsForSet(index + 1, meta, local);
+      if (new Set(coins.map(coin => coin[0])).size !== meta.size) {
+        throw new Error('Duplicate Spark coins in anonymity set');
       }
-
-      // Coins are identified by their hash (first element). Comparing the
-      // string[] entries directly would compare array references and never
-      // match, duplicating the whole set on every full replacement.
-      const existingCoins = localSets?.[index]?.coins ?? [];
-      const existingHashes = new Set(existingCoins.map(coin => coin?.[0]));
-      const uniqueNewCoins = newCoins.filter(
-        coin => !existingHashes.has(coin?.[0]),
-      );
-
-      localSets[index] = {
-        blockHash: remoteMeta.blockHash,
-        setHash: remoteMeta.setHash,
-        coins: [...uniqueNewCoins, ...existingCoins],
-      };
-
-      if (!localSets[index] || isFullReplacement) {
-        await db.saveData(DB_DATA_KEYS.sets, localSets);
-      } else {
-        // await db.appendSetData(DB_DATA_KEYS.sets, index, {
-        //   ...localSets[index],
-        // });
-      }
-
-      const matchedCoins = newCoins.filter(coin =>
-        myCoinHashes.has(coin?.[0] ?? ''),
-      );
-
-      return {
-        setId,
-        blockHash: remoteMeta.blockHash,
-        setHash: remoteMeta.setHash,
-        newCoins,
-        containsMyCoins: matchedCoins.length > 0,
-        matchedCoins,
-      };
+      return { blockHash: meta.blockHash, setHash: meta.setHash, coins };
     }),
   );
 
-  return updatesList.filter(Boolean) as CoinSetUpdateResult[];
+  const changed = sets.findIndex((set, index) => set !== localSets[index]);
+  if (changed < 0 && sets.length === localSets.length) return false;
+
+  // Invalidate the scan first. An interrupted write can cause a rescan, but
+  // must never cause the worker to skip a changed or newly downloaded set.
+  const cursor = await db.readData<number>(DB_DATA_KEYS.lastCheckedSetIndex);
+  const first = changed < 0 ? sets.length - 1 : changed;
+  const start =
+    Number.isInteger(cursor) && cursor >= 0 ? Math.min(cursor, first) : 0;
+  await db.saveData(DB_DATA_KEYS.lastCheckedSetIndex, start);
+  await db.saveData(DB_DATA_KEYS.sets, sets);
+  return true;
 };
 
 export const startCoinSetSync = (options?: CoinSetSyncOptions) => {
@@ -210,14 +146,8 @@ export const startCoinSetSync = (options?: CoinSetSyncOptions) => {
 
     isRunning = true;
     try {
-      const updates = await syncCoinSetsOnce();
-
-      if (updates.length) {
-        await options?.onUpdate?.(updates);
-
-        updates
-          .filter(update => update.containsMyCoins)
-          .forEach(update => options?.onMyCoinDetected?.(update));
+      if (await syncCoinSetsOnce()) {
+        await options?.onUpdate?.();
       }
 
       fireCompleteOnce();

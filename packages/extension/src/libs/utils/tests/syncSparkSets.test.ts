@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { syncTagsOnce } from '../updateAndSync/updateTagsSet';
+import { syncCoinSetsOnce } from '../updateAndSync/updateCoinSet';
 
 const { storage, wallet } = vi.hoisted(() => ({
   storage: new Map(),
   wallet: {
     getUsedCoinsTagsTxHashes: vi.fn(),
     getUsedSparkCoinsTags: vi.fn(),
+    getAllSparkAnonymitySetMeta: vi.fn(),
+    fetchAnonymitySetSector: vi.fn(),
   },
 }));
 vi.mock('@/providers/bitcoin/libs/firo-wallet/base-firo-wallet', () => ({
@@ -34,6 +37,72 @@ vi.mock('@action/db/indexedDB', () => ({
 beforeEach(() => {
   vi.resetAllMocks();
   storage.clear();
+});
+
+describe('anonymity set synchronization', () => {
+  const coin = (id: string) => [id, 'tx-' + id, 'context'];
+  const set = (id: string, ...ids: string[]) => ({
+    blockHash: 'block-' + id,
+    setHash: id,
+    coins: ids.map(coin),
+  });
+  const original = [set('old', 'a', 'b'), set('last', 'c')];
+
+  beforeEach(() => {
+    storage.set('sets', original);
+    storage.set('cursor', 1);
+    wallet.getUsedCoinsTagsTxHashes.mockResolvedValue({ tagsandtxids: [] });
+    wallet.getUsedSparkCoinsTags.mockResolvedValue({ tags: [] });
+  });
+
+  const remote = (...sets: typeof original) => {
+    wallet.getAllSparkAnonymitySetMeta.mockResolvedValue(
+      sets.map(({ coins, ...meta }) => ({ ...meta, size: coins.length })),
+    );
+    wallet.fetchAnonymitySetSector.mockImplementation(
+      async (id: number, _: string, start: number, end: number) => ({
+        coins: sets[id - 1]!.coins.slice(start, end),
+      }),
+    );
+  };
+
+  it('keeps unchanged sets and the cursor intact', async () => {
+    remote(...original);
+    await syncCoinSetsOnce();
+    expect(wallet.fetchAnonymitySetSector).not.toHaveBeenCalled();
+    expect(storage.get('sets')).toBe(original);
+    expect(storage.get('cursor')).toBe(1);
+  });
+
+  it('replaces a changed earlier set and rewinds scanning', async () => {
+    const replacement = [set('new', 'x', 'a'), original[1]!];
+    remote(...replacement);
+    await syncCoinSetsOnce();
+    expect(storage.get('sets')).toEqual(replacement);
+    expect(storage.get('cursor')).toBe(0);
+  });
+
+  it('removes dropped sets and coins', async () => {
+    const replacement = set('new', 'b');
+    remote(replacement);
+    await syncCoinSetsOnce();
+    expect(storage.get('sets')).toEqual([replacement]);
+  });
+
+  it.each(['a', 'x'])('checks overlap when a set grows with %s', async id => {
+    const grown = [set('new', 'z', id, 'b'), original[1]!];
+    remote(...grown);
+    await syncCoinSetsOnce();
+    expect(storage.get('sets')).toEqual(grown);
+  });
+
+  it('does not commit partial sets on a truncated sector', async () => {
+    remote(set('new', 'b'), set('changed', 'd', 'c'));
+    wallet.fetchAnonymitySetSector.mockResolvedValue({ coins: [] });
+    await expect(syncCoinSetsOnce()).rejects.toThrow();
+    expect(storage.get('sets')).toBe(original);
+    expect(storage.get('cursor')).toBe(1);
+  });
 });
 
 describe('spent tag synchronization', () => {
