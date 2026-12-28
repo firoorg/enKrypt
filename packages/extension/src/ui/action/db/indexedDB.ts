@@ -57,7 +57,6 @@ export class IndexedDBHelper {
   }
 
   async resetDB() {
-    if (!this.db) throw new Error('Missing db');
     await Promise.all(Object.values(DB_DATA_KEYS).map(v => this.clearData(v)));
   }
 
@@ -68,6 +67,7 @@ export class IndexedDBHelper {
   }
 
   async readData<T>(key: string): Promise<T> {
+    if (!this.db) await this.waitInit();
     return new Promise((resolve, reject) => {
       const store = this.getObjectStore('readonly');
       const request = store.get(key);
@@ -80,6 +80,7 @@ export class IndexedDBHelper {
   }
 
   async clearData(key: string): Promise<void> {
+    if (!this.db) await this.waitInit();
     return new Promise((resolve, reject) => {
       const store = this.getObjectStore('readwrite');
       const request = store.delete(key);
@@ -90,6 +91,7 @@ export class IndexedDBHelper {
   }
 
   async saveData<T>(key: string, data: T): Promise<void> {
+    if (!this.db) await this.waitInit();
     return new Promise((resolve, reject) => {
       const store = this.getObjectStore('readwrite');
       const request = store.put(data, key);
