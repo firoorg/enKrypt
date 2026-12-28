@@ -41,7 +41,7 @@ export const useMergeSparkHistory = ({
 
   // Status comes from the public sets and spent tags. Querying an explorer
   // for a private transaction would reveal its ID.
-  const isSparkActivity = (act: Activity): boolean => {
+  const isSparkActivity = (act: Pick<Activity, 'transactionHash'>): boolean => {
     const source = activitySources.get(act.transactionHash);
     return !!source && isSparkHistoryOptions(source);
   };

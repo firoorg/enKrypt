@@ -23,7 +23,7 @@ export const getSparkCoinInfo = async ({
   wasmModule,
   keepMetadata = false,
 }: IArgs): Promise<SparkCoinValue> => {
-  let deserializedCoinObj;
+  let deserializedCoinObj = 0;
   let inputDataObj;
   let inputDataWithMetaObj;
   let identifiedCoinObj;
