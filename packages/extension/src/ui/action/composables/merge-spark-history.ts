@@ -1,16 +1,12 @@
 import { watch } from 'vue';
 import { NetworkNames } from '@enkryptcom/types';
-import { Activity, ActivityStatus, ActivityType } from '@/types/activity';
+import { Activity, ActivityType } from '@/types/activity';
 import { ActivityOptions } from '@/libs/activity-state/types';
 import {
   getSparkHistoryOptions,
   isSparkHistoryOptions,
 } from '@/libs/utils/spark-history';
 import SparkHistoryState from '@/libs/utils/spark-history-state';
-
-// Pending Spark entries older than this are no longer polled every few
-// seconds; they stay as they are until a sync reports their status.
-const MAX_SPARK_STATUS_CHECK_AGE = 24 * 60 * 60 * 1000;
 
 type MergeSparkHistoryOptions = {
   networkName: () => string;
@@ -23,7 +19,6 @@ type MergeSparkHistoryOptions = {
   replaceActivity: (index: number, activity: Activity) => void;
   addActivities: (activities: Activity[]) => void;
   activitySources: Map<string, ActivityOptions>;
-  checkActivity: (activity: Activity) => void;
 };
 
 /**
@@ -39,19 +34,16 @@ export const useMergeSparkHistory = ({
   replaceActivity,
   addActivities,
   activitySources,
-  checkActivity,
 }: MergeSparkHistoryOptions) => {
   const sparkHistoryState = new SparkHistoryState();
   let pendingActivityLoads = 0;
   let isSparkMergeSkipped = false;
 
-  const isTooOldForSparkStatusCheck = (act: Activity): boolean => {
+  // Status comes from the public sets and spent tags. Querying an explorer
+  // for a private transaction would reveal its ID.
+  const isSparkActivity = (act: Activity): boolean => {
     const source = activitySources.get(act.transactionHash);
-    return (
-      !!source &&
-      isSparkHistoryOptions(source) &&
-      Date.now() - act.timestamp > MAX_SPARK_STATUS_CHECK_AGE
-    );
+    return !!source && isSparkHistoryOptions(source);
   };
 
   const mergeSparkHistory = async () => {
@@ -109,15 +101,6 @@ export const useMergeSparkHistory = ({
     if (!added.length) return;
 
     addActivities(added);
-    added.forEach(act => {
-      if (
-        act.status === ActivityStatus.pending &&
-        act.type === ActivityType.transaction &&
-        !isTooOldForSparkStatusCheck(act)
-      ) {
-        checkActivity(act);
-      }
-    });
   };
 
   const startActivityLoad = () => {
@@ -135,7 +118,7 @@ export const useMergeSparkHistory = ({
   watch(sparkHistoryVersion, mergeSparkHistory);
 
   return {
-    isTooOldForSparkStatusCheck,
+    isSparkActivity,
     startActivityLoad,
     finishActivityLoad,
   };

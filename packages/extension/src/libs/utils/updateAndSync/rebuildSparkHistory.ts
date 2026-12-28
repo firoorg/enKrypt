@@ -1,4 +1,5 @@
 import BigNumber from 'bignumber.js';
+import { createAsyncLock } from '@/libs/utils/async-mutex';
 import { FullTransactionModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { firoElectrum } from '@/providers/bitcoin/libs/electrum-client/electrum-client';
 import { base64ToReversedHex } from '@/libs/spark-handler/utils';
@@ -20,14 +21,14 @@ type RebuildSparkHistoryOptions = {
   coins: SyncedSparkCoin[];
   network: BaseNetwork;
   sparkAddress?: string;
+  fetchDetails?: boolean;
 };
 
 export const HIDDEN_SPARK_ADDRESS = 'Hidden';
 
 const sparkHistoryState = new SparkHistoryState();
 
-let isRebuilding = false;
-let queuedRebuild: RebuildSparkHistoryOptions | null = null;
+const rebuildLock = createAsyncLock();
 
 const decodeTxid = (base64?: string | null): string | null => {
   if (!base64) return null;
@@ -89,10 +90,10 @@ export const classifySparkHistory = (
 
 const getSentValue = (
   entry: SparkHistoryEntry,
-  tx: FullTransactionModel,
+  tx: FullTransactionModel | undefined,
   decimals: number,
 ): { to: string | null; value: BigNumber } => {
-  const transparentOuts = (tx.vout ?? []).filter(
+  const transparentOuts = (tx?.vout ?? []).filter(
     out => out.scriptPubKey?.addresses?.length,
   );
   // Outputs to a transparent address are public, so the amount is exact.
@@ -106,7 +107,7 @@ const getSentValue = (
     };
   }
 
-  const fee = (tx.vin ?? []).reduce(
+  const fee = (tx?.vin ?? []).reduce(
     (sum, input) => sum.plus(toBaseUnits(input.nFees, decimals)),
     new BigNumber(0),
   );
@@ -122,19 +123,21 @@ const getTransparentSender = (tx: FullTransactionModel): string | undefined =>
 
 export const buildSparkActivity = (
   entry: SparkHistoryEntry,
-  tx: FullTransactionModel,
+  tx: FullTransactionModel | undefined,
   network: BaseNetwork,
   sparkAddress?: string,
 ): Activity => {
   const ownAddress = sparkAddress ?? HIDDEN_SPARK_ADDRESS;
-  const isConfirmed = (tx.height ?? 0) > 0;
+  // Without an explicit detail request, these rows come from confirmed
+  // anonymity sets and spent tags. Zero hides the unknown date in the UI.
+  const isConfirmed = !tx || (tx.height ?? 0) > 0;
 
   let from = ownAddress;
   let to = ownAddress;
   let value = entry.created;
 
   if (entry.isIncoming) {
-    from = getTransparentSender(tx) ?? HIDDEN_SPARK_ADDRESS;
+    from = (tx && getTransparentSender(tx)) ?? HIDDEN_SPARK_ADDRESS;
   } else {
     const sent = getSentValue(entry, tx, network.decimals);
     to = sent.to ?? HIDDEN_SPARK_ADDRESS;
@@ -147,7 +150,7 @@ export const buildSparkActivity = (
     to,
     isIncoming: entry.isIncoming,
     status: isConfirmed ? ActivityStatus.success : ActivityStatus.pending,
-    timestamp: tx.time ? tx.time * 1000 : Date.now(),
+    timestamp: tx?.time ? tx.time * 1000 : tx ? Date.now() : 0,
     type: ActivityType.transaction,
     value: value.toFixed(0),
     transactionHash: entry.txid,
@@ -183,9 +186,10 @@ const runRebuild = async ({
   coins,
   network,
   sparkAddress,
-}: RebuildSparkHistoryOptions): Promise<void> => {
+  fetchDetails = false,
+}: RebuildSparkHistoryOptions): Promise<boolean> => {
   const entries = classifySparkHistory(coins);
-  if (!entries.length) return;
+  if (!entries.length) return true;
 
   const options = getSparkHistoryOptions(network.name);
   const [saved, signatures] = await Promise.all([
@@ -194,9 +198,7 @@ const runRebuild = async ({
   ]);
   const savedByTxid = new Map(saved.map(act => [act.transactionHash, act]));
 
-  // Confirmed rows whose coins did not change are already right; only fetch
-  // the rest so later syncs stay cheap.
-  const toFetch = entries.filter(entry => {
+  const changed = entries.filter(entry => {
     const savedRow = savedByTxid.get(entry.txid);
     // Rebuilt before and only pushed out by the 500 entry limit.
     if (!savedRow) return signatures[entry.txid] !== getEntrySignature(entry);
@@ -205,46 +207,37 @@ const runRebuild = async ({
     const isSyncRow =
       savedRow.type === ActivityType.spark_transaction ||
       entry.txid in signatures;
-    return isSyncRow && signatures[entry.txid] !== getEntrySignature(entry);
+    return (
+      isSyncRow &&
+      (signatures[entry.txid] !== getEntrySignature(entry) ||
+        (fetchDetails && !savedRow.timestamp))
+    );
   });
-  if (!toFetch.length) return;
+  if (!changed.length) return true;
 
-  const txs = await fetchTxs(toFetch.map(entry => entry.txid));
+  // Fetching even just the transaction IDs links private sends and receipts.
+  // Only the explicit history detail action may make these requests.
+  const txs: Record<string, FullTransactionModel> = fetchDetails
+    ? await fetchTxs(changed.map(entry => entry.txid))
+    : {};
 
   const rows: Activity[] = [];
   const newSignatures: Record<string, string> = {};
-  toFetch.forEach(entry => {
+  changed.forEach(entry => {
     const tx = txs[entry.txid];
-    // Not fetched this time; the next sync tries again.
-    if (!tx) return;
+    if (fetchDetails && !tx) return;
     rows.push(buildSparkActivity(entry, tx, network, sparkAddress));
     newSignatures[entry.txid] = getEntrySignature(entry);
   });
-  if (!rows.length) return;
-
-  await sparkHistoryState.upsertSyncedActivities(rows, newSignatures, options);
+  if (rows.length) {
+    await sparkHistoryState.upsertSyncedActivities(
+      rows,
+      newSignatures,
+      options,
+    );
+  }
+  return rows.length === changed.length;
 };
 
-export const rebuildSparkHistory = async (
-  options: RebuildSparkHistoryOptions,
-): Promise<void> => {
-  // A sync finished while the last rebuild was still running; redo it once
-  // with the newest coins when that one is done.
-  if (isRebuilding) {
-    queuedRebuild = options;
-    return;
-  }
-
-  isRebuilding = true;
-  try {
-    await runRebuild(options);
-  } catch (error) {
-    console.error('Failed to rebuild Spark history', error);
-  } finally {
-    isRebuilding = false;
-  }
-
-  const next = queuedRebuild;
-  queuedRebuild = null;
-  if (next) await rebuildSparkHistory(next);
-};
+export const rebuildSparkHistory = (options: RebuildSparkHistoryOptions) =>
+  rebuildLock.run(() => runRebuild(options));

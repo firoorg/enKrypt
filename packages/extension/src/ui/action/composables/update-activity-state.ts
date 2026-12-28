@@ -1,5 +1,5 @@
 import { ref, watch, Ref } from 'vue';
-import { NetworkNames } from '@enkryptcom/types/dist';
+import { NetworkNames } from '@enkryptcom/types';
 import { BaseNetwork } from '@/types/base-network';
 import { AccountsHeaderData } from '@action/types/account';
 import { SyncedSparkCoin } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
@@ -15,7 +15,11 @@ export const useUpdateActivityState = (
   const sparkHistoryVersion = ref(0);
 
   watch(
-    [sparkUnusedTxDetails, networkRef],
+    [
+      sparkUnusedTxDetails,
+      networkRef,
+      () => accountHeaderData.value.selectedAccount?.address,
+    ],
     async ([coins]) => {
       const network = networkRef.value;
       const selectedAccount = accountHeaderData.value.selectedAccount;
@@ -30,13 +34,16 @@ export const useUpdateActivityState = (
 
       // Private history belongs to the whole wallet and is rebuilt from its
       // coins, so it comes back after the extension is reinstalled.
-      await rebuildSparkHistory({
-        coins,
-        network,
-        sparkAddress: accountHeaderData.value.sparkAccount?.defaultAddress,
-      });
-
-      sparkHistoryVersion.value++;
+      try {
+        await rebuildSparkHistory({
+          coins,
+          network,
+          sparkAddress: accountHeaderData.value.sparkAccount?.defaultAddress,
+        });
+        sparkHistoryVersion.value++;
+      } catch (error) {
+        console.error('Failed to rebuild Spark history', error);
+      }
     },
     { deep: true },
   );

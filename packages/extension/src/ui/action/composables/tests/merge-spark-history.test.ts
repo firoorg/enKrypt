@@ -42,7 +42,7 @@ describe('useMergeSparkHistory', () => {
     const activitySources = new Map(
       privateSource ? [['tx', getSparkHistoryOptions(NetworkNames.Firo)]] : [],
     );
-    useMergeSparkHistory({
+    const { isSparkActivity } = useMergeSparkHistory({
       networkName: () => NetworkNames.Firo,
       hasSelectedAccount: () => true,
       sparkHistoryVersion: () => version.value,
@@ -50,10 +50,18 @@ describe('useMergeSparkHistory', () => {
       replaceActivity,
       addActivities: vi.fn(),
       activitySources,
-      checkActivity: vi.fn(),
     });
-    return { version, replaceActivity, activitySources };
+    return { version, replaceActivity, activitySources, isSparkActivity };
   };
+
+  it('skips external status checks for recent private transactions only', () => {
+    const { isSparkActivity } = setup();
+    const recent = { ...shownRow, timestamp: Date.now() };
+    expect(isSparkActivity(recent)).toBe(true);
+    expect(isSparkActivity({ ...recent, transactionHash: 'public' })).toBe(
+      false,
+    );
+  });
 
   it('updates a shown row whose amount was fixed', async () => {
     const { version, replaceActivity } = setup();

@@ -19,6 +19,22 @@
         />
 
         <network-activity-action v-bind="$attrs" />
+        <div v-if="hasUndatedSparkActivity" class="network-activity__spark">
+          <p>
+            Undated Spark payments include fees. Loading dates and fee details
+            sends private transaction IDs to the Electrum server, which can link
+            those transactions.
+          </p>
+          <base-button
+            :title="loadingDetails ? 'Loading…' : 'Load Spark details'"
+            :disabled="loadingDetails"
+            :click="loadSparkDetails"
+            gray
+          />
+          <p v-if="detailsFailed">
+            Some details could not be loaded. Try again.
+          </p>
+        </div>
         <div v-if="activities.length">
           <network-activity-transaction
             v-for="(item, index) in activities"
@@ -46,6 +62,10 @@
 </template>
 
 <script setup lang="ts">
+import BaseButton from '@action/components/base-button/index.vue';
+import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
+import { rebuildSparkHistory } from '@/libs/utils/updateAndSync/rebuildSparkHistory';
+import type { SyncedSparkCoin } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
 import NetworkActivityTotal from './components/network-activity-total.vue';
 import NetworkActivityAction from './components/network-activity-action.vue';
 import NetworkActivityTransaction from './components/network-activity-transaction.vue';
@@ -380,7 +400,7 @@ const withFiroWalletHistory = async (all: Activity[]): Promise<Activity[]> => {
   return [...selected, ...extra].sort((a, b) => b.timestamp - a.timestamp);
 };
 
-const { isTooOldForSparkStatusCheck, startActivityLoad, finishActivityLoad } =
+const { isSparkActivity, startActivityLoad, finishActivityLoad } =
   useMergeSparkHistory({
     networkName: () => props.network.name,
     hasSelectedAccount: () => !!props.accountInfo.selectedAccount,
@@ -397,7 +417,6 @@ const { isTooOldForSparkStatusCheck, startActivityLoad, finishActivityLoad } =
       isNoActivity.value = false;
     },
     activitySources,
-    checkActivity,
   });
 
 let loadVersion = 0;
@@ -423,7 +442,7 @@ const setActivities = () => {
             (act.status === ActivityStatus.pending ||
               act.status === ActivityStatus.dropped) &&
             act.type === ActivityType.transaction &&
-            !isTooOldForSparkStatusCheck(act)
+            !isSparkActivity(act)
           ) {
             checkActivity(act);
           }
@@ -438,6 +457,36 @@ const setActivities = () => {
       })
       .finally(finishActivityLoad);
   } else activities.value = [];
+};
+
+const hasUndatedSparkActivity = computed(
+  () =>
+    props.network.name === NetworkNames.Firo &&
+    activities.value.some(act => !act.timestamp && isSparkActivity(act)),
+);
+const loadingDetails = ref(false);
+const detailsFailed = ref(false);
+const loadSparkDetails = async () => {
+  if (loadingDetails.value || !hasUndatedSparkActivity.value) return;
+  loadingDetails.value = true;
+  detailsFailed.value = false;
+  const version = loadVersion;
+  try {
+    const db = new IndexedDBHelper();
+    const coins = await db.readData<SyncedSparkCoin[]>(DB_DATA_KEYS.myCoins);
+    if (version !== loadVersion || !coins?.length) return;
+    detailsFailed.value = !(await rebuildSparkHistory({
+      coins,
+      network: props.network,
+      sparkAddress: props.accountInfo.sparkAccount?.defaultAddress,
+      fetchDetails: true,
+    }));
+    if (version === loadVersion) setActivities();
+  } catch {
+    detailsFailed.value = true;
+  } finally {
+    loadingDetails.value = false;
+  }
 };
 
 watch(
@@ -527,6 +576,13 @@ onUnmounted(() => {
     &.ps--active-y {
       padding-right: 0;
     }
+  }
+
+  &__spark {
+    padding: 0 24px 12px;
+    color: @secondaryLabel;
+    font-size: 13px;
+    line-height: 18px;
   }
 
   &__header {

@@ -294,8 +294,48 @@ describe('rebuildSparkHistory', () => {
 
   const getRows = () => new SparkHistoryState().getAllActivities(sparkOptions);
 
-  it('brings back sends and receives after a reinstall', async () => {
+  it('uses local wallet debits and credits without revealing txids on sync', async () => {
     await rebuildSparkHistory({ coins, network, sparkAddress: SPARK_ADDRESS });
+    expect(multiGetTransactionByTxid).not.toHaveBeenCalled();
+    const rows = await getRows();
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          isIncoming: false,
+          value: '70000',
+          timestamp: 0,
+        }),
+        expect.objectContaining({
+          isIncoming: true,
+          value: '100000',
+          timestamp: 0,
+        }),
+      ]),
+    );
+  });
+
+  it('only sends IDs for missing details after opt-in, then keeps them locally', async () => {
+    await rebuildSparkHistory({ coins, network });
+    await rebuildSparkHistory({ coins, network, fetchDetails: true });
+    expect(multiGetTransactionByTxid).toHaveBeenCalledTimes(1);
+    const enriched = await getRows();
+    expect(enriched.find(a => !a.isIncoming)).toMatchObject({
+      value: '60000',
+      timestamp: 1_700_000_000_000,
+    });
+    await rebuildSparkHistory({ coins, network });
+    await rebuildSparkHistory({ coins, network, fetchDetails: true });
+    expect(multiGetTransactionByTxid).toHaveBeenCalledTimes(1);
+    expect(await getRows()).toEqual(enriched);
+  });
+
+  it('brings back sends and receives after a reinstall', async () => {
+    await rebuildSparkHistory({
+      coins,
+      network,
+      sparkAddress: SPARK_ADDRESS,
+      fetchDetails: true,
+    });
 
     const rows = await getRows();
     expect(rows.map(row => [row.transactionHash, row.isIncoming])).toEqual(
@@ -308,10 +348,20 @@ describe('rebuildSparkHistory', () => {
   });
 
   it('does not fetch again when nothing changed', async () => {
-    await rebuildSparkHistory({ coins, network, sparkAddress: SPARK_ADDRESS });
+    await rebuildSparkHistory({
+      coins,
+      network,
+      sparkAddress: SPARK_ADDRESS,
+      fetchDetails: true,
+    });
     multiGetTransactionByTxid.mockClear();
 
-    await rebuildSparkHistory({ coins, network, sparkAddress: SPARK_ADDRESS });
+    await rebuildSparkHistory({
+      coins,
+      network,
+      sparkAddress: SPARK_ADDRESS,
+      fetchDetails: true,
+    });
 
     expect(multiGetTransactionByTxid).not.toHaveBeenCalled();
     expect(await getRows()).toHaveLength(2);
@@ -320,10 +370,16 @@ describe('rebuildSparkHistory', () => {
   it('fixes a send amount when its change shows up later', async () => {
     await rebuildSparkHistory({
       coins: [coins[0]!],
+      fetchDetails: true,
       network,
       sparkAddress: SPARK_ADDRESS,
     });
-    await rebuildSparkHistory({ coins, network, sparkAddress: SPARK_ADDRESS });
+    await rebuildSparkHistory({
+      coins,
+      network,
+      sparkAddress: SPARK_ADDRESS,
+      fetchDetails: true,
+    });
 
     const send = (await getRows()).find(row => row.transactionHash === txid(2));
     expect(send?.value).toBe(String(100_000 - 30_000 - 10_000));
@@ -402,7 +458,12 @@ describe('rebuildSparkHistory', () => {
   it('saves nothing when fetching the txs fails', async () => {
     multiGetTransactionByTxid.mockRejectedValue(new Error('offline'));
 
-    await rebuildSparkHistory({ coins, network, sparkAddress: SPARK_ADDRESS });
+    await rebuildSparkHistory({
+      coins,
+      network,
+      sparkAddress: SPARK_ADDRESS,
+      fetchDetails: true,
+    });
 
     expect(await getRows()).toEqual([]);
   });
@@ -413,7 +474,12 @@ describe('rebuildSparkHistory', () => {
       return Object.fromEntries(ids.map(id => [id, makeTx()]));
     });
 
-    await rebuildSparkHistory({ coins, network, sparkAddress: SPARK_ADDRESS });
+    await rebuildSparkHistory({
+      coins,
+      network,
+      sparkAddress: SPARK_ADDRESS,
+      fetchDetails: true,
+    });
 
     expect((await getRows()).map(row => row.transactionHash)).toEqual([
       txid(1),
@@ -430,6 +496,7 @@ describe('rebuildSparkHistory', () => {
       ),
     );
     await rebuildSparkHistory({
+      fetchDetails: true,
       coins: many,
       network,
       sparkAddress: SPARK_ADDRESS,
@@ -438,6 +505,7 @@ describe('rebuildSparkHistory', () => {
     multiGetTransactionByTxid.mockClear();
 
     await rebuildSparkHistory({
+      fetchDetails: true,
       coins: many,
       network,
       sparkAddress: SPARK_ADDRESS,
