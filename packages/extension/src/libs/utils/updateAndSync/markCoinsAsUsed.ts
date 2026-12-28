@@ -7,9 +7,7 @@ export type SyncedSparkCoin = MyCoinModel & { txHash?: string | null };
 
 const db = new IndexedDBHelper();
 
-export const markCoinsAsUsed = async (
-  onBalanceCalculated?: () => void,
-): Promise<SyncedSparkCoin[]> => {
+export const markCoinsAsUsed = async (): Promise<SyncedSparkCoin[]> => {
   const usedCoinsTags = await db.readData<{
     tags: string[];
     txHashes: [string, string][];
@@ -20,7 +18,7 @@ export const markCoinsAsUsed = async (
 
   if (!myCoins?.length || !usedCoinsTags?.tags?.length) {
     await reconcilePendingSpentTags(coinsTagsSet);
-    return [];
+    return myCoins ?? [];
   }
 
   const txHashesMap = new Map(usedCoinsTags.txHashes || []);
@@ -38,14 +36,6 @@ export const markCoinsAsUsed = async (
   await db.saveData(DB_DATA_KEYS.myCoins, updatedCoins);
   // Keep the reservation until the confirmed spend is durably recorded.
   await reconcilePendingSpentTags(coinsTagsSet);
-
-  if (onBalanceCalculated) {
-    try {
-      onBalanceCalculated();
-    } catch (err) {
-      console.error('Error in onBalanceCalculated callback:', err);
-    }
-  }
 
   return updatedCoins;
 };

@@ -13,7 +13,10 @@
     >
       <div class="anonymize-state">
         <div class="anonymize-state__wrap">
-          <div class="anonymize-state__checks">
+          <div v-if="isSyncFailed" class="anonymize-state__checks">
+            Spark sync failed. Retrying automatically.
+          </div>
+          <div v-else class="anonymize-state__checks">
             <div class="anonymize-state__checks__item">
               <done-icon
                 v-if="!isCoinSyncing"
@@ -67,6 +70,7 @@ import { routes as RouterNames } from '@/ui/action/router';
 import { useRouter } from 'vue-router';
 
 const props = defineProps({
+  isSyncFailed: Boolean,
   isCoinSyncing: {
     type: Boolean,
     default: false,

@@ -12,9 +12,8 @@ export type StoredAnonymitySet = {
 
 export type CoinSetSyncOptions = {
   intervalMs?: number;
-  onUpdate?: () => void | Promise<void>;
+  onUpdate?: (setsChanged: boolean) => void | Promise<void>;
   onError?: (error: unknown) => void;
-  onComplete?: () => void;
 };
 
 const wallet = new BaseFiroWallet();
@@ -123,49 +122,21 @@ export const startCoinSetSync = (options?: CoinSetSyncOptions) => {
   const intervalMs = options?.intervalMs ?? 60_000;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let isRunning = false;
-  let hasCompletedOnce = false;
-
-  const fireCompleteOnce = () => {
-    if (!hasCompletedOnce) {
-      hasCompletedOnce = true;
-      options?.onComplete?.();
-    }
-  };
-
-  const scheduleNext = () => {
-    if (stopped) return;
-    timer = setTimeout(run, intervalMs);
-  };
 
   const run = async () => {
-    if (isRunning) {
-      scheduleNext();
-      return;
-    }
-
-    isRunning = true;
     try {
-      if (await syncCoinSetsOnce()) {
-        await options?.onUpdate?.();
-      }
-
-      fireCompleteOnce();
+      const changed = await syncCoinSetsOnce();
+      if (!stopped) await options?.onUpdate?.(changed);
     } catch (error) {
-      options?.onError?.(error);
+      if (!stopped) options?.onError?.(error);
     } finally {
-      isRunning = false;
-      scheduleNext();
+      if (!stopped) timer = setTimeout(run, intervalMs);
     }
   };
 
   run();
-
   return () => {
     stopped = true;
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
+    if (timer) clearTimeout(timer);
   };
 };

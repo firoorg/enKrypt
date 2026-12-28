@@ -71,7 +71,8 @@ packages/extension/src/ui/action/views/network-activity/components/network-activ
       @click="openAnonymizeFundsModal()"
     >
       <loader v-show="isSyncing" class="btn__anonymize__loading" />
-      <span v-if="!isSyncing">Synchronized</span>
+      <span v-if="isSyncFailed">Sync failed</span>
+      <span v-else-if="!isSyncing">Synchronized</span>
       <span v-else>Synchronizing...</span>
     </button>
 
@@ -80,6 +81,7 @@ packages/extension/src/ui/action/views/network-activity/components/network-activ
       v-model="synchronizeState"
       :isCoinSyncing="isCoinSyncing"
       :isTagSyncing="isTagSyncing"
+      :is-sync-failed="isSyncFailed"
       :network="network"
       :account-info="accountInfo"
       :spark-account="sparkAccount"
@@ -139,6 +141,7 @@ const props = defineProps({
     type: Object as PropType<BitcoinNetwork>,
     default: () => ({}),
   },
+  isSyncFailed: Boolean,
   isCoinSyncing: {
     type: Boolean,
     default: false,

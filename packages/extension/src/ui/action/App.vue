@@ -53,6 +53,7 @@
               :key="route.fullPath"
               :is-coin-syncing="isCoinFetchPending"
               :is-tag-syncing="isTagFetchPending"
+              :is-sync-failed="isSyncFailed"
               :spark-history-version="sparkHistoryVersion"
               :network="currentNetwork"
               :subnetwork="currentSubNetwork"
@@ -186,7 +187,7 @@ const isAddressRestricted = ref<{ isRestricted: boolean; address: string }>({
   address: '',
 });
 
-const { sparkUnusedTxDetails, isCoinFetchPending, isTagFetchPending } =
+const { sparkUnusedTxDetails, isCoinFetchPending, isTagFetchPending, isSyncFailed } =
   useSynchronizeSparkState(currentNetwork, async () => {
     // Money sent to a public address only counts after it confirms; refresh the
     // public balance with each sync so it shows without reopening the popup.

@@ -9,6 +9,7 @@
           <network-activity-total
             :isCoinSyncing="props.isCoinSyncing"
             :isTagSyncing="props.isTagSyncing"
+            :is-sync-failed="props.isSyncFailed"
             :crypto-amount="cryptoAmount"
             :fiat-amount="fiatAmount"
             :token-price="tokenPrice"
@@ -108,6 +109,7 @@ const showDeposit = ref(false);
 
 const route = useRoute();
 const props = defineProps({
+  isSyncFailed: Boolean,
   isCoinSyncing: {
     type: Boolean,
     default: false,
