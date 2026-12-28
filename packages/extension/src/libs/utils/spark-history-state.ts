@@ -1,7 +1,6 @@
 import { PENDING_SPENT_TTL_MS } from '@/libs/spark-handler/constants';
 import BrowserStorage from '@/libs/common/browser-storage';
 import { ActivityOptions } from '@/libs/activity-state/types';
-import { createAsyncLock } from '@/libs/utils/async-mutex';
 import { Activity, ActivityStatus, ActivityType } from '@/types/activity';
 import { InternalStorageNamespace } from '@/types/provider';
 import { getSparkHistoryOptions } from './spark-history';
@@ -30,9 +29,10 @@ const recentActivities = (rows: SparkActivity[]) => {
     .sort(newestFirst);
 };
 
-// Every write reads the whole list and saves it back; run them one at a time
-// so a sync saving its rows cannot drop a send saved a moment earlier.
-const sparkHistoryWriteLock = createAsyncLock();
+// Storage replaces the entire namespace, so all action tabs and wallets
+// must serialize their read-modify-write operations on the same lock.
+const withHistoryLock = (write: () => Promise<void>) =>
+  navigator.locks.request('enkrypt-spark-history', write);
 
 /**
  * Private (Spark) history, kept in its own storage instead of the shared
@@ -61,7 +61,7 @@ class SparkHistoryState {
     activity: Activity[],
     options: ActivityOptions,
   ): Promise<void> {
-    return sparkHistoryWriteLock.run(async () => {
+    return withHistoryLock(async () => {
       const activities = await this.getAllActivities(options);
       // A sync later reports the same tx with less detail ("Hidden" address,
       // coin value); keep what the send page saved and take only the status.
@@ -112,7 +112,7 @@ class SparkHistoryState {
     }
     if (!sends.length) return;
 
-    return sparkHistoryWriteLock.run(async () => {
+    return withHistoryLock(async () => {
       const activities = await this.getAllActivities(options);
       const synced = await this.getSyncedSignatures(options);
       let changed = false;
@@ -158,7 +158,7 @@ class SparkHistoryState {
     detached: ReadonlySet<string> = new Set(),
     selfSends: ReadonlySet<string> = new Set(),
   ): Promise<void> {
-    return sparkHistoryWriteLock.run(async () => {
+    return withHistoryLock(async () => {
       const [saved, synced] = await Promise.all([
         this.getAllActivities(options),
         this.getSyncedSignatures(options),
@@ -247,7 +247,7 @@ class SparkHistoryState {
     options: ActivityOptions,
   ): Promise<void> {
     if (!activity.transactionHash) return;
-    return sparkHistoryWriteLock.run(async () => {
+    return withHistoryLock(async () => {
       const activities = await this.getAllActivities(options);
       const updated = activities.map(act =>
         act.transactionHash === activity.transactionHash ? activity : act,

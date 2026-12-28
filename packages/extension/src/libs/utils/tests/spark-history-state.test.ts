@@ -126,6 +126,20 @@ describe('SparkHistoryState', () => {
     expect(list[0]?.status).toBe('success');
   });
 
+  it('keeps simultaneous payments written by separate action tabs', async () => {
+    const first = new SparkHistoryState();
+    vi.resetModules();
+    const { default: OtherTab } = await import('../spark-history-state');
+    await Promise.all([
+      first.addActivities([makeActivity('a', 1000)], sparkOptions),
+      new OtherTab().addActivities([makeActivity('b', 2000)], sparkOptions),
+    ]);
+    expect(hashes(await first.getAllActivities(sparkOptions))).toEqual([
+      'b',
+      'a',
+    ]);
+  });
+
   it('keeps the saved entry and updates only its status', async () => {
     const state = new SparkHistoryState();
     await state.addActivities([makeActivity('send', 1000)], sparkOptions);
