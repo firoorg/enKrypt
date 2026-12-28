@@ -82,7 +82,7 @@
       v-model="isProcessing"
       :to-address="txData.toAddress"
       :network="network"
-      :token="txData.toToken"
+      :token="displayToken"
       :is-done="isSendDone"
       :is-window-popup="isWindowPopup"
     />
