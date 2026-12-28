@@ -1,6 +1,6 @@
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 import { MyCoinModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
-import { getActivePendingSpentTags } from '@/libs/utils/updateAndSync/markCoinsAsPendingSpent';
+import { reconcilePendingSpentTags } from './markCoinsAsPendingSpent';
 
 // txHash is the spending tx as the server sends it (base64, reversed bytes).
 export type SyncedSparkCoin = MyCoinModel & { txHash?: string | null };
@@ -16,18 +16,10 @@ export const markCoinsAsUsed = async (
   }>(DB_DATA_KEYS.usedCoinsTags);
   const coinsTagsSet = new Set(usedCoinsTags?.tags ?? []);
 
-  const activePendingSpentTags = await getActivePendingSpentTags();
-  const reconciledPendingSpentTags = activePendingSpentTags.filter(
-    entry => !coinsTagsSet.has(entry.tag),
-  );
-  await db.saveData(
-    DB_DATA_KEYS.pendingSpentCoinsTags,
-    reconciledPendingSpentTags,
-  );
-
   const myCoins = await db.readData<MyCoinModel[]>(DB_DATA_KEYS.myCoins);
 
   if (!myCoins?.length || !usedCoinsTags?.tags?.length) {
+    await reconcilePendingSpentTags(coinsTagsSet);
     return [];
   }
 
@@ -44,6 +36,8 @@ export const markCoinsAsUsed = async (
   // Spark history is rebuilt from these coins afterwards (rebuildSparkHistory),
   // so the balance no longer waits on fetching their txs.
   await db.saveData(DB_DATA_KEYS.myCoins, updatedCoins);
+  // Keep the reservation until the confirmed spend is durably recorded.
+  await reconcilePendingSpentTags(coinsTagsSet);
 
   if (onBalanceCalculated) {
     try {

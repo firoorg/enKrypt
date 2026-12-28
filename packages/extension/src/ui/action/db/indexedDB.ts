@@ -94,10 +94,9 @@ export class IndexedDBHelper {
     if (!this.db) await this.waitInit();
     return new Promise((resolve, reject) => {
       const store = this.getObjectStore('readwrite');
-      const request = store.put(data, key);
-
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
+      store.put(data, key);
+      store.transaction.oncomplete = () => resolve();
+      store.transaction.onabort = () => reject(store.transaction.error);
     });
   }
 
@@ -105,6 +104,30 @@ export class IndexedDBHelper {
     const oldData = await this.readData<any[]>(key);
     const newData = (oldData || []).concat(data);
     await this.saveData(key, newData);
+  }
+
+  // Run the read and write in one transaction, even across extension contexts.
+  async updateData<T>(
+    key: string,
+    update: (value: T | undefined) => T,
+  ): Promise<void> {
+    if (!this.db) await this.waitInit();
+    return new Promise((resolve, reject) => {
+      const store = this.getObjectStore('readwrite');
+      const tx = store.transaction;
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+
+      const request = store.get(key);
+      request.onsuccess = () => {
+        try {
+          store.put(update(request.result), key);
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      };
+    });
   }
 
   async appendSetData(

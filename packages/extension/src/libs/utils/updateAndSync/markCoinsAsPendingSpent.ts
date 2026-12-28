@@ -10,19 +10,25 @@ export const PENDING_SPENT_TTL_MS = 60 * 60 * 1000;
 
 const db = new IndexedDBHelper();
 
+const activeTags = (entries: PendingSpentCoinTag[] = []) => {
+  const now = Date.now();
+  return entries.filter(entry => now - entry.timestamp < PENDING_SPENT_TTL_MS);
+};
+
 export const getActivePendingSpentTags = async (): Promise<
   PendingSpentCoinTag[]
 > => {
-  // The shared db instance is only usable once its open has settled.
-  await db.waitInit();
   const pendingSpentCoinsTags = await db.readData<PendingSpentCoinTag[]>(
     DB_DATA_KEYS.pendingSpentCoinsTags,
   );
-  const now = Date.now();
-  return (pendingSpentCoinsTags ?? []).filter(
-    entry => now - entry.timestamp < PENDING_SPENT_TTL_MS,
-  );
+  return activeTags(pendingSpentCoinsTags);
 };
+
+export const reconcilePendingSpentTags = (spent: Set<string>) =>
+  db.updateData<PendingSpentCoinTag[]>(
+    DB_DATA_KEYS.pendingSpentCoinsTags,
+    entries => activeTags(entries).filter(entry => !spent.has(entry.tag)),
+  );
 
 export const markCoinsAsPendingSpent = async (
   tags: string[],
@@ -30,16 +36,12 @@ export const markCoinsAsPendingSpent = async (
 ): Promise<void> => {
   if (!tags.length) return;
 
-  const activePendingSpentTags = await getActivePendingSpentTags();
   const timestamp = Date.now();
-
-  const updatedPendingSpentTags = [
-    ...activePendingSpentTags,
-    ...tags.map(tag => ({ tag, txid, timestamp })),
-  ];
-
-  await db.saveData(
+  await db.updateData<PendingSpentCoinTag[]>(
     DB_DATA_KEYS.pendingSpentCoinsTags,
-    updatedPendingSpentTags,
+    entries => [
+      ...activeTags(entries),
+      ...tags.map(tag => ({ tag, txid, timestamp })),
+    ],
   );
 };
