@@ -113,7 +113,10 @@ import {
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { wasmInstance } from '@/libs/utils/wasm-loader';
-import { handleFiroSecretsError } from '@action/utils/firo-secrets-guard';
+import {
+  ensureFiroSecrets,
+  handleFiroSecretsError,
+} from '@action/utils/firo-secrets-guard';
 
 const KeyRing = new PublicKeyRing();
 const route = useRoute();
@@ -298,8 +301,9 @@ const sendAction = async () => {
       error: e.message,
     });
 
+    const unlocked = await ensureFiroSecrets();
     isProcessing.value = false;
-    if (handleFiroSecretsError(e)) return;
+    if (!unlocked) return;
     errorMsg.value = getErrorMessage(e);
     console.error('ERROR', e);
   }

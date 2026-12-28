@@ -103,7 +103,7 @@ import { FiroBroadcastPendingError } from '@/providers/bitcoin/libs/firo-broadca
 import { SendEventType } from '@/libs/metrics/types';
 import RateState from '@/libs/rate-state';
 import { useRateStore } from '@action/store/rate-store';
-import { handleFiroSecretsError } from '@action/utils/firo-secrets-guard';
+import { ensureFiroSecrets } from '@action/utils/firo-secrets-guard';
 
 /** -------------------
  * Rate
@@ -248,8 +248,11 @@ const sendAction = async () => {
         errorMsg.value = getErrorMessage(error);
       });
   } catch (error) {
+    // PSBT signing can mask a lock as "No inputs were signed".
+    const unlocked =
+      network.value.name !== NetworkNames.Firo || (await ensureFiroSecrets());
     isProcessing.value = false;
-    if (handleFiroSecretsError(error)) return;
+    if (!unlocked) return;
     console.error('error', error);
     errorMsg.value = getErrorMessage(error);
   }
