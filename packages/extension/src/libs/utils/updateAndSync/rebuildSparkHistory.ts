@@ -64,7 +64,10 @@ export const classifySparkHistory = (
   const spentIn = new Map<string, BigNumber>();
   const createdIn = new Map<string, BigNumber>();
 
-  coins.forEach(coin => {
+  // One scan gives undated receipts the same observation time. Visit newer
+  // sets first, preserving the server's newest-first order within each set.
+  const ordered = [...coins].sort((a, b) => b.setId - a.setId);
+  ordered.forEach(coin => {
     const value = new BigNumber(String(coin.value ?? 0));
     if (!value.isFinite()) return;
 

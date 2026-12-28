@@ -637,6 +637,25 @@ describe('rebuildSparkHistory', () => {
     },
   );
 
+  it('keeps the newest set and coin first when restoring more than 500 receipts', async () => {
+    // The worker visits older sets first, newest coin first within each set.
+    const older = Array.from({ length: 500 }, (_, i) =>
+      makeCoin(1, txid(500 - i)),
+    );
+    const latest = [502, 501].map(id => ({
+      ...makeCoin(1, txid(id)),
+      setId: 2,
+    }));
+    const coins = [...older, ...latest];
+    await rebuildSparkHistory({ coins, network });
+    const hashes = (await getRows()).map(row => row.transactionHash);
+    expect(hashes).toHaveLength(500);
+    expect(hashes.slice(0, 3)).toEqual([txid(502), txid(501), txid(500)]);
+    expect(hashes.at(-1)).toBe(txid(3));
+    await rebuildSparkHistory({ coins, network, fetchDetails: true });
+    expect(multiGetTransactionByTxid).toHaveBeenCalledWith(hashes);
+  });
+
   it('restores evicted rows without promoting them when a reorg frees space', async () => {
     const many = Array.from({ length: 500 }, (_, idx) =>
       makeCoin(1000, txid(idx + 1)),
