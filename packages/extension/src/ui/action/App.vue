@@ -518,26 +518,34 @@ const setNetwork = async (network: BaseNetwork) => {
   await updateActiveBalances(network, activeAccounts);
 };
 
+let balanceRequestId = 0;
 const updateActiveBalances = async (
   network: BaseNetwork,
   activeAccounts: EnkryptAccount[],
 ) => {
-  if (network.api) {
-    try {
-      const thisNetworkName = currentNetwork.value.name;
-      const api = await network.api();
-      const activeBalancePromises = activeAccounts.map(acc =>
-        api.getBalance(acc.address),
-      );
-      Promise.all(activeBalancePromises).then(balances => {
-        if (thisNetworkName === currentNetwork.value.name)
-          accountHeaderData.value.activeBalances = balances.map(bal =>
-            fromBase(bal, network.decimals),
-          );
-      });
-    } catch (e) {
-      console.error(e);
-    }
+  const addresses = activeAccounts.map(account => account.address);
+  // Balances are positional, so a deletion or reorder invalidates the list.
+  const isCurrent = () => {
+    const accounts = accountHeaderData.value.activeAccounts;
+    return (
+      network.name === currentNetwork.value.name &&
+      addresses.length === accounts.length &&
+      addresses.every((address, i) => address === accounts[i]?.address)
+    );
+  };
+  if (!network.api || !isCurrent()) return;
+  const requestId = ++balanceRequestId;
+  try {
+    const api = await network.api();
+    const balances = await Promise.all(
+      addresses.map(address => api.getBalance(address)),
+    );
+    if (requestId !== balanceRequestId || !isCurrent()) return;
+    accountHeaderData.value.activeBalances = balances.map(bal =>
+      fromBase(bal, network.decimals),
+    );
+  } catch (e) {
+    console.error(e);
   }
 };
 

@@ -1,6 +1,6 @@
 import MarketData from '@/libs/market-data';
 import { BaseNetwork } from '@/types/base-network';
-import { computed, ref, watch, onMounted, Ref } from 'vue';
+import { computed, ref, watch, Ref } from 'vue';
 import { AccountsHeaderData } from '../types/account';
 import { formatFloatingPointValue } from '../utils/filters';
 const defaultFiatVal = '0.00';
@@ -31,7 +31,9 @@ export default (
       : cryptoAmountRaw.value;
   });
 
+  let marketRequestId = 0;
   const updateFiatValues = async () => {
+    const requestId = ++marketRequestId;
     fiatAmount.value = defaultFiatVal;
     tokenPrice.value = defaultFiatVal;
     priceChangePercentage.value = 0;
@@ -44,18 +46,18 @@ export default (
         ? marketData.getTokenValue(balanceAtRequestTime, coingeckoID, 'USD')
         : null;
     const market = await marketData.getMarketData([coingeckoID]);
-    if (market && market[0]) {
+    if (requestId === marketRequestId && market?.[0]) {
       tokenPrice.value = market[0].current_price?.toString() || defaultFiatVal;
       priceChangePercentage.value = market[0].price_change_percentage_24h || 0;
       sparkline.value = JSON.stringify(market[0].sparkline_in_24h.price);
     }
     if (fiatAmountPromise) {
-      fiatAmount.value = `${await fiatAmountPromise}`;
+      const fiat = await fiatAmountPromise;
+      if (requestId === marketRequestId) fiatAmount.value = fiat;
     }
   };
-  watch(cryptoAmount, updateFiatValues);
-  onMounted(() => {
-    updateFiatValues();
+  watch([cryptoAmountRaw, () => network.value.coingeckoID], updateFiatValues, {
+    immediate: true,
   });
   return {
     cryptoAmount,
