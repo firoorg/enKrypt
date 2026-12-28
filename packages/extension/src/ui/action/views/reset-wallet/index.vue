@@ -53,6 +53,7 @@ const db = new IndexedDBHelper();
 
 const emit = defineEmits<{
   (e: 'action:lock'): void;
+  (e: 'action:reset', resetting: boolean): void;
 }>();
 
 const reset = ref('');
@@ -70,11 +71,13 @@ const isDisabled = computed(() => {
 const resetAction = async () => {
   isProcessing.value = true;
   resetFailed.value = false;
+  emit('action:reset', true);
   try {
     await db.waitInit();
     await new KeyRingBase().reset();
     await db.resetDB();
   } catch {
+    emit('action:reset', false);
     resetFailed.value = true;
     isProcessing.value = false;
     return;

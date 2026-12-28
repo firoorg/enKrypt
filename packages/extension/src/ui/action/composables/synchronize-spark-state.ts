@@ -11,7 +11,7 @@ import { getSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key
 import { activateSparkWallet } from '@/libs/utils/updateAndSync/activateSparkWallet';
 
 export const useSynchronizeSparkState = (
-  networkRef: Ref<BaseNetwork>,
+  networkRef: Ref<BaseNetwork | null>,
   onBalanceCalculated?: () => void | Promise<void>,
 ) => {
   const isCoinFetchPending = ref(false);
@@ -20,7 +20,7 @@ export const useSynchronizeSparkState = (
   const sparkUnusedTxDetails = ref<SyncedSparkCoin[]>([]);
 
   watch(
-    () => networkRef.value.name,
+    () => networkRef.value?.name,
     (name, _, onCleanup) => {
       if (name !== NetworkNames.Firo) return;
 

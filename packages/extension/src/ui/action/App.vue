@@ -81,6 +81,7 @@
         v-if="settingsShow"
         @close:popup="settingsShow = !settingsShow"
         @action:lock="lockAction"
+        @action:reset="resettingWallet = $event"
       />
       <modal-rate v-model="isRatePopupOpen" />
       <modal-new-version
@@ -188,8 +189,14 @@ const isAddressRestricted = ref<{ isRestricted: boolean; address: string }>({
   address: '',
 });
 
+const isLocked = computed(() => route.name === 'lock-screen');
+const resettingWallet = ref(false);
+const syncNetwork = computed(() =>
+  isLocked.value || resettingWallet.value ? null : currentNetwork.value,
+);
+
 const { sparkUnusedTxDetails, isCoinFetchPending, isTagFetchPending, isSyncFailed } =
-  useSynchronizeSparkState(currentNetwork, async () => {
+  useSynchronizeSparkState(syncNetwork, async () => {
     // Money sent to a public address only counts after it confirms; refresh the
     // public balance with each sync so it shows without reopening the popup.
     if (currentNetwork.value.name === NetworkNames.Firo) {
@@ -605,10 +612,6 @@ const switchToUnrestrictedAddress = () => {
   );
   if (newAccount) onSelectedAddressChanged(newAccount);
 };
-
-const isLocked = computed(() => {
-  return route.name == 'lock-screen';
-});
 
 /** -------------------
  * Menu Actions
