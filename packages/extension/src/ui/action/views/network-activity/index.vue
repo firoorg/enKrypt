@@ -360,24 +360,28 @@ const withFiroWalletHistory = async (all: Activity[]): Promise<Activity[]> => {
   const otherAddresses = (props.accountInfo.activeAccounts ?? [])
     .map(account => props.network.displayAddress(account.address))
     .filter(address => address !== activityAddress.value);
-  const sparkOptions = await getActiveSparkHistoryOptions(
-    props.network.name,
-  ).catch(() => null);
-  if (!sparkOptions)
-    return all.filter(a => a.type !== ActivityType.spark_transaction);
   const sparkAddress = props.accountInfo.sparkAccount?.defaultAddress;
-  if (sparkAddress) {
-    await sparkHistoryState.importLegacySends(sparkAddress, sparkOptions);
-  }
-  const sources: ActivityOptions[] = [
-    sparkOptions,
+  // A private wallet failure must not hide other public accounts or skip
+  // the hidden-sender fallback below.
+  const spark = await getActiveSparkHistoryOptions(props.network.name)
+    .then(async options => {
+      if (sparkAddress)
+        await sparkHistoryState.importLegacySends(sparkAddress, options);
+      return {
+        options,
+        rows: await sparkHistoryState.getAllActivities(options),
+      };
+    })
+    .catch(() => null);
+  const sources = [
+    spark?.options,
     ...otherAddresses.map(address => ({
       address,
       network: props.network.name,
     })),
   ];
   const lists = await Promise.all([
-    sparkHistoryState.getAllActivities(sparkOptions),
+    spark?.rows ?? [],
     // One account failing to load should not hide the rest.
     ...otherAddresses.map(address =>
       props.network.getAllActivity(address).catch(() => [] as Activity[]),
@@ -393,11 +397,15 @@ const withFiroWalletHistory = async (all: Activity[]): Promise<Activity[]> => {
   const selected = all.filter(
     act =>
       act.type !== ActivityType.spark_transaction ||
-      (act.from === sparkAddress && !rebuilt.has(act.transactionHash)),
+      (spark &&
+        sparkAddress &&
+        act.from === sparkAddress &&
+        !rebuilt.has(act.transactionHash)),
   );
   const seen = new Set(selected.map(act => act.transactionHash));
   const extra: Activity[] = [];
   sources.forEach((source, idx) => {
+    if (!source) return;
     for (const act of lists[idx] ?? []) {
       if (idx > 0 && act.type === ActivityType.spark_transaction) continue;
       // Failed sends have no hash; keep each of them.
