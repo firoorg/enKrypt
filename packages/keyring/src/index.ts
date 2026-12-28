@@ -30,6 +30,8 @@ class KeyRing {
 
   #isLocked: boolean;
 
+  #lockVersion = 0;
+
   #signers: { [key in SignerType]: SignerInterface };
 
   #mnemonic: MnemonicWithExtraWord;
@@ -97,11 +99,7 @@ class KeyRing {
 
   #resetTimeout(): void {
     clearTimeout(this.#autoLock);
-    this.#autoLock = setTimeout(() => {
-      this.#mnemonic = null;
-      this.#isLocked = true;
-      this.#privkeys = {};
-    }, this.autoLockTime);
+    this.#autoLock = setTimeout(() => this.lock(), this.autoLockTime);
   }
 
   async #getPathIndex(basePath: string): Promise<number> {
@@ -134,10 +132,13 @@ class KeyRing {
   }
 
   async unlockMnemonic(password: string): Promise<void> {
+    const version = this.#lockVersion;
     await Promise.all([
       this.#getMnemonic(password),
       this.#getPrivateKeys(password),
     ]).then((results) => {
+      // A lock or reset while decrypting supersedes this unlock request.
+      assert(version === this.#lockVersion, Errors.KeyringErrors.Locked);
       [this.#mnemonic, this.#privkeys] = results;
       this.#isLocked = false;
       if (this.autoLockTime !== 0) {
@@ -401,6 +402,7 @@ class KeyRing {
   }
 
   lock(): void {
+    this.#lockVersion += 1;
     clearTimeout(this.#autoLock);
     this.#mnemonic = null;
     this.#privkeys = {};
