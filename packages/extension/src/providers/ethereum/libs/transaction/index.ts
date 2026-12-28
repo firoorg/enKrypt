@@ -18,6 +18,7 @@ import {
   collectiveGasConfig,
   getPriorityFeeBasedOnType,
 } from './gas-utils';
+import { transactionRecipient } from '../common';
 import rsk from '../../networks/rsk';
 import rskTestnet from '../../networks/rsk-testnet';
 import { Hardfork, Common } from '@ethereumjs/common';
@@ -36,7 +37,7 @@ class Transaction {
   }
   async estimateGas(): Promise<number> {
     return this.web3.estimateGas({
-      to: this.tx.to || undefined,
+      to: transactionRecipient(this.tx.to),
       from: this.tx.from,
       data: this.tx.data || '0x',
       value: this.tx.value || '0x0',
@@ -125,7 +126,7 @@ class Transaction {
         ) as `0x${string}`;
       }
       const legacyTx: FinalizedLegacyEthereumTransaction = {
-        to: this.tx.to || undefined,
+        to: transactionRecipient(this.tx.to),
         chainId: this.tx.chainId,
         data: this.tx.data || '0x',
         from: this.tx.from,
@@ -178,7 +179,7 @@ class Transaction {
         : options.totalGasPrice.div(toBN(gasLimit));
       const maxPriorityFeePerGas = feeMarket.maxPriorityFeePerGas;
       const feeMarketTx: FinalizedFeeMarketEthereumTransaction = {
-        to: this.tx.to || undefined,
+        to: transactionRecipient(this.tx.to),
         chainId: this.tx.chainId,
         data: this.tx.data || '0x',
         from: this.tx.from,

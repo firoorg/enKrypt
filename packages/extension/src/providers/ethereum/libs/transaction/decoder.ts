@@ -5,6 +5,7 @@ import {
   TokenList,
 } from '../assets-handlers/token-lists';
 import { SupportedNetworkNames } from '../assets-handlers/types/tokenbalance-mew';
+import { transactionRecipient } from '../common';
 import DataDecode from './data-decoder';
 import { bufferToHex } from '@enkryptcom/utils';
 import type EvmApi from '../api';
@@ -14,10 +15,12 @@ const decodeTx = async (
   tx: EthereumTransaction | EthereumRawInfo,
   network: EvmNetwork,
 ): Promise<DecodedTx> => {
-  const isContractCreation = tx.to ? false : true;
-  let tokenTo = tx.to || null;
+  const to = transactionRecipient(tx.to);
+  const isContractCreation = !to;
+  let tokenTo = to ?? null;
   let tokenName: string = network.currencyName;
-  let tokenValue: string = tx.value && tx.value != '0x' ? tx.value : '0x0';
+  let tokenValue: string =
+    tx.value && !/^0x0*$/i.test(tx.value) ? tx.value : '0x0';
   let tokenDecimals: number = network.decimals;
   let tokenImage: string = network.icon;
   let tokenSymbol: string = network.currencyName;
@@ -26,12 +29,12 @@ const decodeTx = async (
   const marketData = new MarketData();
   const dataDecoder = new DataDecode({
     data: tx.data as string,
-    to: tx.to!,
+    to,
     value: tx.value as string,
   });
-  const setInfoFromNetwork = (): Promise<void> => {
+  const setInfoFromNetwork = (address: string): Promise<void> => {
     return (network.api() as Promise<EvmApi>).then(api => {
-      return api.getTokenInfo(tx.to as string).then(tokenInfo => {
+      return api.getTokenInfo(address).then(tokenInfo => {
         tokenName = tokenInfo.name;
         tokenDecimals = tokenInfo.decimals;
         tokenSymbol = tokenInfo.symbol;
@@ -45,15 +48,16 @@ const decodeTx = async (
       });
     });
   };
-  if (tokenValue === '0x0' && dataDecoder.isTokenAction) {
+  if (to && tokenValue === '0x0' && dataDecoder.isTokenAction) {
     if (TokenList[network.name as SupportedNetworkNames]) {
       const knownTokens = await getKnownNetworkTokens(network.name);
-      const curToken = knownTokens[tx.to?.toLowerCase() || ''];
+      const curToken = knownTokens[to.toLowerCase()];
       if (curToken) {
         tokenName = curToken.name;
         tokenImage = curToken.logoURI;
         tokenDecimals = curToken.decimals;
         tokenSymbol = curToken.symbol;
+        CGToken = undefined;
         const decodedInfo = dataDecoder.decode();
         if (decodedInfo.tokenValue) {
           tokenValue = decodedInfo.tokenValue;
@@ -61,34 +65,35 @@ const decodeTx = async (
         }
         await marketData
           .getMarketInfoByContracts(
-            [tx.to!.toLowerCase()],
+            [to.toLowerCase()],
             network.coingeckoPlatform!,
           )
+          .catch(() => null)
           .then(marketInfo => {
-            if (marketInfo[tx.to!.toLowerCase()]) {
+            if (marketInfo?.[to.toLowerCase()]) {
               currentPriceUSD =
-                marketInfo[tx.to!.toLowerCase()]!.current_price ?? 0;
-              CGToken = marketInfo[tx.to!.toLowerCase()]!.id;
+                marketInfo[to.toLowerCase()]!.current_price ?? 0;
+              CGToken = marketInfo[to.toLowerCase()]!.id;
             }
           });
       } else {
-        await setInfoFromNetwork();
+        await setInfoFromNetwork(to);
       }
     } else {
-      await setInfoFromNetwork();
+      await setInfoFromNetwork(to);
     }
   }
   if (CGToken === network.coingeckoID && network.coingeckoID) {
     await marketData.getMarketData([CGToken!]).then(marketInfo => {
-      currentPriceUSD = marketInfo[0]!.current_price ?? 0;
+      currentPriceUSD = marketInfo[0]?.current_price ?? 0;
     });
   }
   return {
     isContractCreation,
     dataHex: bufferToHex(dataDecoder.data),
-    toAddress: tx.to!.toLowerCase(),
+    toAddress: to?.toLowerCase(),
     decodedHex: dataDecoder.decode().values,
-    decoded: dataDecoder.decode().decoded,
+    decoded: !isContractCreation && dataDecoder.decode().decoded,
     tokenDecimals,
     tokenImage,
     tokenName,

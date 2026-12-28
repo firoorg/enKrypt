@@ -147,7 +147,9 @@
                           (decodedTx?.tokenTo ||
                             decodedTx?.toAddress) as string,
                         )
-                      : '~'
+                      : decodedTx?.isContractCreation
+                        ? 'Contract creation'
+                        : '~'
                   }}
                 </p>
               </div>
@@ -208,7 +210,7 @@
       <base-button
         title="Send"
         :click="approve"
-        :disabled="isProcessing || errorMsg != ''"
+        :disabled="isLoading || !decodedTx || isProcessing || errorMsg != ''"
       />
     </template>
   </common-popup>
@@ -282,7 +284,7 @@ const selectedFee = ref<GasPriceTypes>(GasPriceTypes.ECONOMY);
 
 defineExpose({ providerVerifyTransactionScrollRef });
 
-onBeforeMount(async () => {
+const loadTransaction = async () => {
   const { Request, options } = await windowPromise;
   network.value = (await getNetworkByName(
     Request.value.params![2],
@@ -340,9 +342,9 @@ onBeforeMount(async () => {
     .then(async gasvals => {
       let nativeVal = '0';
       if (network.value.coingeckoID) {
-        await marketdata
+        nativeVal = await marketdata
           .getTokenValue('1', network.value.coingeckoID, 'USD')
-          .then(val => (nativeVal = val));
+          .catch(() => '0');
       }
       const getConvertedVal = (type: GasPriceTypes) =>
         fromBase(gasvals[type], network.value.decimals);
@@ -382,14 +384,17 @@ onBeforeMount(async () => {
         },
       };
       selectedFee.value = GasPriceTypes.REGULAR;
-    })
-    .catch(e => {
-      console.log(e);
-      errorMsg.value = e.message;
-    })
-    .finally(() => {
-      isLoading.value = false;
     });
+};
+
+onBeforeMount(async () => {
+  try {
+    await loadTransaction();
+  } catch (error) {
+    errorMsg.value = (error as Error)?.message || 'Failed to load transaction';
+  } finally {
+    isLoading.value = false;
+  }
 });
 
 const approve = async () => {

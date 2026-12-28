@@ -1,10 +1,12 @@
 import { defineConfig } from 'vitest/config';
 import tsconfigPaths from 'vite-tsconfig-paths';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
+import vue from '@vitejs/plugin-vue';
 
 export default defineConfig({
   plugins: [
-    tsconfigPaths() as any,
+    vue(),
+    tsconfigPaths({ loose: true }) as any,
     nodePolyfills({
       include: ['crypto'],
     }),
