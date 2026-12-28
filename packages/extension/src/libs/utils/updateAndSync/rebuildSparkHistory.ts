@@ -209,6 +209,15 @@ const runRebuild = async (
   const evicted: SparkHistoryEntry[] = [];
   const changed = entries.filter(entry => {
     const savedRow = savedByTxid.get(entry.txid);
+    // Detail requests can use an older snapshot. Only enrich rows that
+    // still match the last full scan.
+    if (fetchDetails) {
+      return (
+        !!savedRow &&
+        !savedRow.timestamp &&
+        signatures[entry.txid] === getEntrySignature(entry)
+      );
+    }
     if (!savedRow) {
       if (signatures[entry.txid] !== getEntrySignature(entry)) return true;
       evicted.push(entry);
@@ -228,14 +237,9 @@ const runRebuild = async (
     const isSyncRow =
       savedRow.type === ActivityType.spark_transaction ||
       entry.txid in signatures;
-    return (
-      isSyncRow &&
-      (signatures[entry.txid] !== getEntrySignature(entry) ||
-        (fetchDetails && !savedRow.timestamp))
-    );
+    return isSyncRow && signatures[entry.txid] !== getEntrySignature(entry);
   });
-  // A completed scan replaces chain-derived history. Loading optional details
-  // can use an older snapshot and must never delete newer records.
+  // Only a completed scan replaces chain-derived history.
   const detached = new Set<string>();
   if (!fetchDetails) {
     for (const hash of Object.keys(signatures)) detached.add(hash);
