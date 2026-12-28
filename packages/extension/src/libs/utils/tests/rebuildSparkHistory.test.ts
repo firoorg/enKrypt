@@ -593,6 +593,28 @@ describe('rebuildSparkHistory', () => {
     },
   );
 
+  it('restores evicted rows without promoting them when a reorg frees space', async () => {
+    const many = Array.from({ length: 500 }, (_, idx) =>
+      makeCoin(1000, txid(idx + 1)),
+    );
+    await rebuildSparkHistory({ coins: many, network });
+    await rebuildSparkHistory({
+      coins: [...many, makeCoin(1000, txid(501))],
+      network,
+    });
+    const retained = (await getRows()).slice(1);
+    expect(retained).toHaveLength(499);
+
+    await rebuildSparkHistory({ coins: many, network });
+    const restored = await getRows();
+    expect(restored).toHaveLength(500);
+    expect(restored.slice(0, 499)).toEqual(retained);
+    expect(restored[499]?.transactionHash).toBe(txid(500));
+    await rebuildSparkHistory({ coins: many, network });
+    expect(await getRows()).toEqual(restored);
+    expect(multiGetTransactionByTxid).not.toHaveBeenCalled();
+  });
+
   it('does not fetch rows pushed out by the 500 entry limit again', async () => {
     const many = Array.from({ length: 502 }, (_, idx) =>
       makeCoin(1000, txid(idx + 1)),

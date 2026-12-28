@@ -7,7 +7,7 @@ import { getSparkHistoryOptions } from './spark-history';
 
 const STORAGE_KEY = 'activity';
 const SYNCED_STORAGE_KEY = 'synced';
-const MAX_SPARK_ACTIVITIES = 500;
+export const MAX_SPARK_ACTIVITIES = 500;
 
 // Keep unknown block times hidden. Order undated rows locally so new receipts
 // survive the history limit even when older rows have known block times.
@@ -174,6 +174,12 @@ class SparkHistoryState {
         const hash = newAct.transactionHash;
         const idx = indexByHash.get(hash);
         const existing = idx === undefined ? undefined : activities[idx];
+        // An evicted row restored after a reorg is older than the retained
+        // rows. Don't stamp it with the time of this scan.
+        if (!existing && hash in synced && synced[hash] === signatures[hash]) {
+          activities.push(newAct);
+          return;
+        }
         if (!newAct.timestamp) {
           newAct = { ...newAct, sparkSeenAt: existing?.sparkSeenAt ?? seenAt };
         }

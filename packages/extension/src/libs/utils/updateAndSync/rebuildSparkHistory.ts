@@ -4,7 +4,9 @@ import type { ActivityOptions } from '@/libs/activity-state/types';
 import { FullTransactionModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { firoElectrum } from '@/providers/bitcoin/libs/electrum-client/electrum-client';
 import { base64ToReversedHex } from '@/libs/spark-handler/utils';
-import SparkHistoryState from '@/libs/utils/spark-history-state';
+import SparkHistoryState, {
+  MAX_SPARK_ACTIVITIES,
+} from '@/libs/utils/spark-history-state';
 import { getActiveSparkHistoryOptions } from '@/libs/utils/spark-history';
 import { SyncedSparkCoin } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
 import { Activity, ActivityStatus, ActivityType } from '@/types/activity';
@@ -204,10 +206,14 @@ const runRebuild = async (
   const savedByTxid = new Map(saved.map(act => [act.transactionHash, act]));
 
   const selfSends = new Set<string>();
+  const evicted: SparkHistoryEntry[] = [];
   const changed = entries.filter(entry => {
     const savedRow = savedByTxid.get(entry.txid);
-    // Rebuilt before and only pushed out by the 500 entry limit.
-    if (!savedRow) return signatures[entry.txid] !== getEntrySignature(entry);
+    if (!savedRow) {
+      if (signatures[entry.txid] !== getEntrySignature(entry)) return true;
+      evicted.push(entry);
+      return false;
+    }
     if (
       !entry.isIncoming &&
       entry.created.gt(0) &&
@@ -238,6 +244,16 @@ const runRebuild = async (
         detached.add(row.transactionHash);
     }
     for (const entry of entries) detached.delete(entry.txid);
+    // Fill gaps locally from entries previously pushed out by the cap.
+    if (evicted.length) {
+      const removed = saved.filter(
+        row =>
+          detached.has(row.transactionHash) &&
+          row.transactionHash in signatures,
+      ).length;
+      const slots = MAX_SPARK_ACTIVITIES - saved.length + removed;
+      if (slots > 0) changed.push(...evicted.slice(0, slots));
+    }
   }
   if (!changed.length && !detached.size) return true;
 
