@@ -122,7 +122,7 @@ import { BaseNetwork } from '@/types/base-network';
 import { InternalMethods } from '@/types/messenger';
 import { EnkryptAccount, NetworkNames } from '@enkryptcom/types';
 import { fromBase } from '@enkryptcom/utils';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import Browser from 'webextension-polyfill';
 import AccountsHeader from './components/accounts-header/index.vue';
@@ -189,7 +189,10 @@ const isAddressRestricted = ref<{ isRestricted: boolean; address: string }>({
   address: '',
 });
 
-const isLocked = computed(() => route.name === 'lock-screen');
+const manuallyLocked = ref(false);
+const isLocked = computed(
+  () => manuallyLocked.value || route.name === 'lock-screen',
+);
 const syncNetwork = computed(() =>
   isLocked.value || resettingWallet.value ? null : currentNetwork.value,
 );
@@ -293,6 +296,7 @@ const isKeyRingLocked = async (): Promise<boolean> => {
 };
 
 const init = async () => {
+  if (route.name === 'lock-screen') manuallyLocked.value = false;
   const curNetwork = await domainState.getSelectedNetWork();
   if (curNetwork) {
     const savedNetwork = await getNetworkByName(curNetwork);
@@ -393,6 +397,7 @@ const loadSparkAccountInfo = async (
 
     if (
       !defaultAddress ||
+      isLocked.value ||
       currentNetwork.value.name !== NetworkNames.Firo ||
       accountHeaderData.value.selectedAccount?.address !== selectedAddress
     ) {
@@ -423,6 +428,7 @@ const setNetwork = async (network: BaseNetwork) => {
   );
 
   const selectedAddress = await domainState.getSelectedAddress();
+  if (manuallyLocked.value) return;
 
   let selectedAccount = activeAccounts[0];
   if (selectedAddress) {
@@ -630,9 +636,27 @@ const switchToUnrestrictedAddress = () => {
  * Menu Actions
  * ------------------- */
 
+// Stop workers immediately in every action tab. A delayed network change
+// must not restart a scan before the lock screen has been unlocked.
+const locks = new BroadcastChannel('enkrypt-wallet-lock');
+const showLockScreen = () => {
+  manuallyLocked.value = true;
+  accountHeaderData.value.sparkAccount = null;
+  router.replace({ name: 'lock-screen' });
+};
+locks.onmessage = showLockScreen;
+const removeLockGuard = router.beforeEach(
+  to => !manuallyLocked.value || to.name === 'lock-screen',
+);
+onUnmounted(() => {
+  removeLockGuard();
+  locks.close();
+});
+
 const lockAction = async () => {
   await lockBackgroundKeyring();
-  router.push({ name: 'lock-screen' });
+  locks.postMessage('lock');
+  showLockScreen();
 };
 </script>
 
