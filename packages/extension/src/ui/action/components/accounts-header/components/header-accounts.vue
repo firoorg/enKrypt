@@ -62,10 +62,13 @@
         </a>
       </tooltip>
 
-      <tooltip text="Copy address">
+      <tooltip
+        v-if="network.name !== NetworkNames.Firo || sparkAddress"
+        text="Copy address"
+      >
         <a
           class="account__actions--copy"
-          @click="copy(sparkAddress || address)"
+          @click="copy(displayedAddress)"
         >
           <icon-copy />
         </a>

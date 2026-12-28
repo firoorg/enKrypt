@@ -118,7 +118,6 @@ import { MessageMethod as KadenaMessageMethod } from '@/providers/kadena/types';
 import SolAccountState from '@/providers/solana/libs/accounts-state';
 import { BaseNetwork } from '@/types/base-network';
 import { InternalMethods } from '@/types/messenger';
-import { IndexedDBHelper } from '@action/db/indexedDB';
 import { EnkryptAccount, NetworkNames } from '@enkryptcom/types';
 import { fromBase } from '@enkryptcom/utils';
 import { computed, onMounted, ref } from 'vue';
@@ -128,7 +127,7 @@ import AccountsHeader from './components/accounts-header/index.vue';
 import AppMenu from './components/app-menu/index.vue';
 import NetworkMenu from './components/network-menu/index.vue';
 import Restricted from './views/restricted/index.vue';
-import { AccountsHeaderData, SparkAccount } from './types/account';
+import { AccountsHeaderData } from './types/account';
 import AddNetwork from './views/add-network/index.vue';
 import ModalNewVersion from './views/modal-new-version/index.vue';
 import ModalRate from './views/modal-rate/index.vue';
@@ -152,7 +151,6 @@ import { useUpdateActivityState } from '@action/composables/update-activity-stat
 import { getSparkAddress } from '@action/composables/get-spark-address';
 import { calculateCurrentSparkBalance } from '@/libs/utils/updateAndSync/calculateCurrentSparkBalance';
 
-const db = new IndexedDBHelper();
 const domainState = new DomainState();
 const rateState = new RateState();
 const backupState = new BackupState();
@@ -198,20 +196,9 @@ const { sparkUnusedTxDetails, isCoinFetchPending, isTagFetchPending } =
       );
     }
 
-    if (accountHeaderData.value.sparkAccount) {
-      console.debug('UPDATING BALANCE');
-
-      const sparkBalance = await calculateCurrentSparkBalance();
-
-      accountHeaderData.value = {
-        ...accountHeaderData.value,
-        sparkAccount: {
-          ...(accountHeaderData.value.sparkAccount ?? {}),
-          sparkBalance: {
-            availableBalance: sparkBalance || '0',
-          },
-        },
-      };
+    const account = accountHeaderData.value.sparkAccount;
+    if (account) {
+      account.sparkBalance.availableBalance = await calculateCurrentSparkBalance();
     }
   });
 
@@ -371,25 +358,10 @@ const getSparkAccountState = async (network: BaseNetwork) => {
     // balance stays stale until the popup is reopened.
     updateActiveBalances(network, accountHeaderData.value.activeAccounts);
 
-    // TODO: check maybe redundand
-    const selectedAccount = accountHeaderData.value.selectedAccount;
-    const currentSelectedAddress = selectedAccount?.address;
-
-    if (!currentSelectedAddress) {
-      return null;
-    }
-    const defaultAddress = await getSparkAddress(
+    await loadSparkAccountInfo(
       network,
-      currentSelectedAddress,
+      accountHeaderData.value.selectedAccount?.address,
     );
-    await db.waitInit();
-    const availableBalance = await calculateCurrentSparkBalance();
-    if (defaultAddress) {
-      accountHeaderData.value.sparkAccount = {
-        defaultAddress,
-        sparkBalance: { availableBalance },
-      };
-    }
   }
 };
 
@@ -397,27 +369,24 @@ const loadSparkAccountInfo = async (
   network: BaseNetwork,
   selectedAddress?: string,
 ) => {
+  if (network.name !== NetworkNames.Firo || !selectedAddress) return;
   try {
     const [defaultAddress, availableBalance] = await Promise.all([
-      selectedAddress
-        ? getSparkAddress(network, selectedAddress)
-        : Promise.resolve(null),
+      getSparkAddress(network, selectedAddress),
       calculateCurrentSparkBalance(),
     ]);
 
-    // The user may have switched networks while we were deriving.
-    if (currentNetwork.value.name !== NetworkNames.Firo) return;
-
-    const sparkAccount: SparkAccount = {
-      ...(accountHeaderData.value.sparkAccount ?? ({} as SparkAccount)),
-      sparkBalance: { availableBalance },
-    };
-    if (defaultAddress) {
-      sparkAccount.defaultAddress = defaultAddress;
+    if (
+      !defaultAddress ||
+      currentNetwork.value.name !== NetworkNames.Firo ||
+      accountHeaderData.value.selectedAccount?.address !== selectedAddress
+    ) {
+      return;
     }
-    accountHeaderData.value = {
-      ...accountHeaderData.value,
-      sparkAccount,
+
+    accountHeaderData.value.sparkAccount = {
+      defaultAddress,
+      sparkBalance: { availableBalance },
     };
   } catch (error) {
     console.error('Failed to load spark account info:', error);
@@ -438,8 +407,6 @@ const setNetwork = async (network: BaseNetwork) => {
     getOtherSigners(network.signer),
   );
 
-  const sparkAccount = {} as SparkAccount;
-
   const selectedAddress = await domainState.getSelectedAddress();
 
   let selectedAccount = activeAccounts[0];
@@ -453,7 +420,7 @@ const setNetwork = async (network: BaseNetwork) => {
     inactiveAccounts,
     selectedAccount,
     activeBalances: activeAccounts.map(() => '~'),
-    sparkAccount,
+    sparkAccount: null,
   };
 
   currentNetwork.value = network;
@@ -578,16 +545,9 @@ const onSelectedSubnetworkChange = async (id: string) => {
 };
 
 const onSelectedAddressChanged = async (newAccount: EnkryptAccount) => {
-  const defaultAddress = await getSparkAddress(
-    currentNetwork,
-    newAccount.address,
-  );
-
-  if (defaultAddress && accountHeaderData.value.sparkAccount) {
-    accountHeaderData.value.sparkAccount['defaultAddress'] = defaultAddress;
-  }
-
+  accountHeaderData.value.sparkAccount = null;
   accountHeaderData.value.selectedAccount = newAccount;
+  void loadSparkAccountInfo(currentNetwork.value, newAccount.address);
 
   await checkAddress(newAccount);
   if (!isAddressRestricted.value.isRestricted) {
