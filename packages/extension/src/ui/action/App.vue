@@ -51,7 +51,7 @@
           <transition :name="transitionName" mode="out-in">
             <component
               :is="Component"
-              :key="route.fullPath"
+              :key="route.name === 'lock-screen' ? lockVersion : route.fullPath"
               :is-coin-syncing="isCoinFetchPending"
               :is-tag-syncing="isTagFetchPending"
               :is-sync-failed="isSyncFailed"
@@ -190,6 +190,8 @@ const isAddressRestricted = ref<{ isRestricted: boolean; address: string }>({
 });
 
 const manuallyLocked = ref(false);
+// A fresh lock also discards any password still in the lock-screen form.
+const lockVersion = ref(0);
 const isLocked = computed(
   () => manuallyLocked.value || route.name === 'lock-screen',
 );
@@ -296,7 +298,14 @@ const isKeyRingLocked = async (): Promise<boolean> => {
 };
 
 const init = async () => {
-  if (route.name === 'lock-screen') manuallyLocked.value = false;
+  if (route.name === 'lock-screen') {
+    const version = lockVersion.value;
+    if ((await isKeyRingLocked()) || version !== lockVersion.value) {
+      isLoading.value = false;
+      return;
+    }
+    manuallyLocked.value = false;
+  }
   const curNetwork = await domainState.getSelectedNetWork();
   if (curNetwork) {
     const savedNetwork = await getNetworkByName(curNetwork);
@@ -640,6 +649,7 @@ const switchToUnrestrictedAddress = () => {
 // must not restart a scan before the lock screen has been unlocked.
 const locks = new BroadcastChannel('enkrypt-wallet-lock');
 const showLockScreen = () => {
+  lockVersion.value++;
   manuallyLocked.value = true;
   accountHeaderData.value.sparkAccount = null;
   router.replace({ name: 'lock-screen' });

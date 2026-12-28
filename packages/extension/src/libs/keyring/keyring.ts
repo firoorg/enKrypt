@@ -117,6 +117,9 @@ export class KeyRingBase {
   isLocked(): boolean {
     return this.#keyring.isLocked();
   }
+  get lockVersion(): number {
+    return this.#lockVersion;
+  }
   async unlock(password: string): Promise<void> {
     const version = this.#lockVersion;
     // Import and restore also authenticate outside the background keyring.
