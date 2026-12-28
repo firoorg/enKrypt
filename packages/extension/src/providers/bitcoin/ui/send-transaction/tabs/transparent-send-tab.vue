@@ -293,7 +293,7 @@ const nativeBalanceAfterTransaction = computed(() => {
   return toBN(0);
 });
 
-const setTransactionFees = async () => {
+const calculateTransactionFees = () => {
   const byteSize = isSparkAddressTo.value
     ? calculateMintSize(accountUTXOs.value.length, isMaxSelected.value)
     : Math.ceil(
@@ -304,7 +304,7 @@ const setTransactionFees = async () => {
         ),
       );
   const nativeVal = selectedAsset.value.price || '0';
-  gasCostValues.value = await getGasCostValues(
+  return getGasCostValues(
     props.network as BitcoinNetwork,
     byteSize,
     nativeVal,
@@ -313,15 +313,39 @@ const setTransactionFees = async () => {
   );
 };
 
-const setBaseCosts = async () => {
+let latestRequest = 0;
+const costLoadFailed = ref(false);
+
+const setBaseCosts = async (reloadAccount = true) => {
+  const request = ++latestRequest;
   isUtxosLoading.value = true;
+  costLoadFailed.value = false;
   try {
-    await Promise.all([fetchAssets(), updateUTXOs()]);
-    await setTransactionFees();
+    if (reloadAccount) {
+      const address = addressFrom.value;
+      accountUTXOs.value = [];
+      accountAssets.value = [];
+      gasCostValues.value = defaultGasCostVals;
+      const [, inputs] = await Promise.all([
+        fetchAssets(address, request),
+        fetchUTXOs(address),
+      ]);
+      if (request !== latestRequest) return;
+      accountUTXOs.value = inputs;
+    }
+
+    const fees = await calculateTransactionFees();
+    if (request === latestRequest) gasCostValues.value = fees;
+  } catch {
+    if (request === latestRequest) costLoadFailed.value = true;
   } finally {
-    isUtxosLoading.value = false;
+    if (request === latestRequest) isUtxosLoading.value = false;
   }
-  if (isMaxSelected.value) setMaxValue();
+};
+
+const setTransactionFees = () => {
+  // A pending sender request will quote the current destination and amount.
+  if (accountUTXOs.value.length) setBaseCosts(false);
 };
 
 watch(
@@ -333,26 +357,23 @@ watch(gasCostValues, () => {
   if (isMaxSelected.value) setMaxValue();
 });
 
-const updateUTXOs = async () => {
+const fetchUTXOs = async (address: string) => {
   const api = (await props.network.api()) as BitcoinAPI;
-  accountUTXOs.value = await api.getUTXOs(addressFrom.value);
+  return api.getUTXOs(address);
 };
 
-const fetchAssetsRequestId = ref(0);
-
-const fetchAssets = () => {
-  const requestId = ++fetchAssetsRequestId.value;
+const fetchAssets = (address: string, request: number) => {
   selectedAsset.value = loadingAsset;
   emit('update:isLoadingAssets', true);
   return props.network
-    .getAllTokens(addressFrom.value)
+    .getAllTokens(address)
     .then(allAssets => {
-      if (requestId !== fetchAssetsRequestId.value) return;
+      if (request !== latestRequest) return;
       accountAssets.value = allAssets as BTCToken[];
       selectedAsset.value = allAssets[0] as BTCToken;
     })
     .finally(() => {
-      if (requestId === fetchAssetsRequestId.value) {
+      if (request === latestRequest) {
         emit('update:isLoadingAssets', false);
       }
     });
@@ -368,6 +389,7 @@ const selectToken = (token: BTCToken) => {
 };
 
 const sendButtonTitle = computed(() => {
+  if (costLoadFailed.value) return 'Unable to load balance or fee';
   let title = 'Send';
   if (parseInt(sendAmount.value) > 0)
     title =
@@ -387,6 +409,7 @@ watch(addressTo, async newAddress => {
 });
 
 const isInputsValid = computed<boolean>(() => {
+  if (costLoadFailed.value) return false;
   if (
     !addressTo.value ||
     (!isSparkAddressTo.value &&
@@ -540,8 +563,10 @@ const selectNFT = (item: NFTItemWithCollectionName) => {
 };
 
 const sendSparkAction = async () => {
+  const request = latestRequest;
   const keyring = new PublicKeyRing();
   const fromAccountInfo = await keyring.getAccount(addressFrom.value);
+  if (request !== latestRequest) return;
   const toAmount = toBN(toBase(sendAmount.value, selectedAsset.value.decimals));
 
   router.push({
@@ -577,6 +602,7 @@ const sendSparkAction = async () => {
 const recentlySentAddresses = new RecentlySentAddressesState();
 
 const sendAction = async () => {
+  const request = latestRequest;
   await recentlySentAddresses.addRecentlySentAddress(
     props.network,
     addressTo.value,
@@ -584,6 +610,7 @@ const sendAction = async () => {
 
   const keyring = new PublicKeyRing();
   const fromAccountInfo = await keyring.getAccount(addressFrom.value);
+  if (request !== latestRequest) return;
   const currentFee = toBN(
     toBase(
       gasCostValues.value[selectedFee.value].nativeValue,
@@ -602,6 +629,7 @@ const sendAction = async () => {
     const api = (await props.network.api()) as BitcoinAPI;
     const [txid, index] = selectedNft.value.id.split(':');
     const ordinalTx = await api.getTransactionStatus(txid);
+    if (request !== latestRequest) return;
     const ordinalOutput = ordinalTx!.outputs[parseInt(index)];
     txInfo = getBTCTxInfo(accountUTXOs.value, {
       address: ordinalOutput.address,
