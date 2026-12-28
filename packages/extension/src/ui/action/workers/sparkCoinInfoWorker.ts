@@ -17,6 +17,7 @@ import { FiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/e
 const db = new IndexedDBHelper();
 
 async function fetchAllCoinInfos(
+  walletId: string,
   allSets: AnonymitySetModel[],
   start: number,
   fullViewKeyObj: number,
@@ -63,17 +64,18 @@ async function fetchAllCoinInfos(
       ...keepSpentFlags(saved, scanned),
     ]),
   );
-  await db.saveData(DB_DATA_KEYS.myCoins, Array.from(coins));
+  await db.saveData(DB_DATA_KEYS.myCoins, Array.from(coins), walletId);
 }
 
 addEventListener(
   'message',
-  async (event: MessageEvent<{ seed?: Uint8Array }>) => {
+  async (event: MessageEvent<{ seed?: Uint8Array; walletId: string }>) => {
     try {
       // The worker receives the derived Spark key from the page.
       const seed = event.data?.seed;
-      if (!seed?.length) throw new FiroSecretsRequiredError();
-      await synchronizeCoins(Buffer.from(seed));
+      if (!seed?.length || !event.data.walletId)
+        throw new FiroSecretsRequiredError();
+      await synchronizeCoins(Buffer.from(seed), event.data.walletId);
       postMessage({});
     } catch (error) {
       postMessage({
@@ -83,7 +85,7 @@ addEventListener(
   },
 );
 
-async function synchronizeCoins(seed: Buffer) {
+async function synchronizeCoins(seed: Buffer, walletId: string) {
   const Module = await wasmInstance.getInstance();
 
   const spendKeyObj = await getSpendKeyObj(Module, seed);
@@ -111,13 +113,18 @@ async function synchronizeCoins(seed: Buffer) {
         ? cursor
         : 0;
     await fetchAllCoinInfos(
+      walletId,
       allSets,
       start,
       fullViewKeyObj,
       incomingViewKeyObj,
       Module,
     );
-    await db.saveData(DB_DATA_KEYS.lastCheckedSetIndex, allSets.length - 1);
+    await db.saveData(
+      DB_DATA_KEYS.lastCheckedSetIndex,
+      allSets.length - 1,
+      walletId,
+    );
   } finally {
     if (incomingViewKeyObj)
       Module.ccall(

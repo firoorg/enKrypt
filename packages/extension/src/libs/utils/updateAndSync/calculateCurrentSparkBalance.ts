@@ -2,10 +2,11 @@ import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 import { MyCoinModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { getActivePendingSpentTags } from './markCoinsAsPendingSpent';
 import { sumSparkCoins } from './sumSparkCoins';
+import { activateSparkWallet } from './activateSparkWallet';
 
 const readMyCoins = async () => {
+  await activateSparkWallet();
   const db = new IndexedDBHelper();
-  await db.waitInit();
   return (await db.readData<MyCoinModel[]>(DB_DATA_KEYS.myCoins)) ?? [];
 };
 

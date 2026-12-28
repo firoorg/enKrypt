@@ -8,6 +8,7 @@ import {
 } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
 import { handleFiroSecretsError } from '@action/utils/firo-secrets-guard';
 import { getSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
+import { activateSparkWallet } from '@/libs/utils/updateAndSync/activateSparkWallet';
 
 export const useSynchronizeSparkState = (
   networkRef: Ref<BaseNetwork>,
@@ -28,9 +29,12 @@ export const useSynchronizeSparkState = (
       let active = true;
       let needsScan = true;
       let worker: Worker | undefined;
+      let walletId: string;
 
       const scanCoins = async () => {
-        const seed = new Uint8Array(await getSparkSpendKey());
+        const key = await getSparkSpendKey();
+        walletId = await activateSparkWallet(key);
+        const seed = new Uint8Array(key);
         if (!active) return;
 
         const scanner = new Worker(
@@ -46,7 +50,7 @@ export const useSynchronizeSparkState = (
             };
             scanner.onerror = reject;
             scanner.onmessageerror = reject;
-            scanner.postMessage({ seed });
+            scanner.postMessage({ seed, walletId }, [seed.buffer]);
           });
         } finally {
           scanner.terminate();
@@ -67,7 +71,7 @@ export const useSynchronizeSparkState = (
           }
 
           // Spends can confirm without a new set being downloaded.
-          const coins = await markCoinsAsUsed();
+          const coins = await markCoinsAsUsed(walletId);
           if (!active) return;
           await onBalanceCalculated?.();
           if (!active) return;

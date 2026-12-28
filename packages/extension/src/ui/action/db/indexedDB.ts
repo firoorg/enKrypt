@@ -1,6 +1,7 @@
 import { AnonymitySetModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 
 export const DB_DATA_KEYS = {
+  walletId: 'walletId',
   sets: 'sets',
   myCoins: 'myCoins',
   usedCoinsTags: 'usedCoinsTags',
@@ -57,7 +58,37 @@ export class IndexedDBHelper {
   }
 
   async resetDB() {
-    await Promise.all(Object.values(DB_DATA_KEYS).map(v => this.clearData(v)));
+    if (!this.db) await this.waitInit();
+    return new Promise<void>((resolve, reject) => {
+      const store = this.getObjectStore('readwrite');
+      store.clear();
+      store.transaction.oncomplete = () => resolve();
+      store.transaction.onabort = () => reject(store.transaction.error);
+    });
+  }
+
+  // Keep the public chain data, but rescan private outputs on the first
+  // upgrade or a change of wallet. Never persist key material here.
+  async activateSparkWallet(walletId: string): Promise<void> {
+    if (!walletId) throw new Error('Missing Spark wallet address');
+    if (!this.db) await this.waitInit();
+    return new Promise((resolve, reject) => {
+      const store = this.getObjectStore('readwrite');
+      store.transaction.oncomplete = () => resolve();
+      store.transaction.onabort = () => reject(store.transaction.error);
+      const request = store.get(DB_DATA_KEYS.walletId);
+      request.onsuccess = () => {
+        if (request.result === walletId) return;
+        store.delete(DB_DATA_KEYS.myCoins);
+        store.delete(DB_DATA_KEYS.lastCheckedSetIndex);
+        store.delete(DB_DATA_KEYS.sparkBalance);
+        store.delete(DB_DATA_KEYS.sparkSpendStats);
+        // Legacy reservations can still protect this wallet's inputs until
+        // they expire. Only tags matching its own coins affect selection.
+        if (request.result) store.delete(DB_DATA_KEYS.pendingSpentCoinsTags);
+        store.put(walletId, DB_DATA_KEYS.walletId);
+      };
+    });
   }
 
   private getObjectStore(mode: IDBTransactionMode): IDBObjectStore {
@@ -90,13 +121,23 @@ export class IndexedDBHelper {
     });
   }
 
-  async saveData<T>(key: string, data: T): Promise<void> {
+  async saveData<T>(key: string, data: T, walletId?: string): Promise<void> {
     if (!this.db) await this.waitInit();
     return new Promise((resolve, reject) => {
       const store = this.getObjectStore('readwrite');
-      store.put(data, key);
+      // A delayed scan must never restore private rows after reset.
+      if (walletId) {
+        const request = store.get(DB_DATA_KEYS.walletId);
+        request.onsuccess = () => {
+          if (request.result !== walletId) store.transaction.abort();
+          else store.put(data, key);
+        };
+      } else {
+        store.put(data, key);
+      }
       store.transaction.oncomplete = () => resolve();
-      store.transaction.onabort = () => reject(store.transaction.error);
+      store.transaction.onabort = () =>
+        reject(store.transaction.error ?? new Error('Spark wallet changed'));
     });
   }
 

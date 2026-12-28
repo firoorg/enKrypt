@@ -7,7 +7,9 @@ export type SyncedSparkCoin = MyCoinModel & { txHash?: string | null };
 
 const db = new IndexedDBHelper();
 
-export const markCoinsAsUsed = async (): Promise<SyncedSparkCoin[]> => {
+export const markCoinsAsUsed = async (
+  walletId: string,
+): Promise<SyncedSparkCoin[]> => {
   const usedCoinsTags = await db.readData<{
     tags: string[];
     txHashes: [string, string][];
@@ -33,7 +35,7 @@ export const markCoinsAsUsed = async (): Promise<SyncedSparkCoin[]> => {
 
   // Spark history is rebuilt from these coins afterwards (rebuildSparkHistory),
   // so the balance no longer waits on fetching their txs.
-  await db.saveData(DB_DATA_KEYS.myCoins, updatedCoins);
+  await db.saveData(DB_DATA_KEYS.myCoins, updatedCoins, walletId);
   // Keep the reservation until the confirmed spend is durably recorded.
   await reconcilePendingSpentTags(coinsTagsSet);
 
