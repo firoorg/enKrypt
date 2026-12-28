@@ -15,34 +15,51 @@ export type TagsSyncOptions = {
 const wallet = new BaseFiroWallet();
 const db = new IndexedDBHelper();
 
+const fetchTagPairs = async (offset: number) => {
+  const { tagsandtxids } = await wallet.getUsedCoinsTagsTxHashes(offset);
+  if (
+    !Array.isArray(tagsandtxids) ||
+    tagsandtxids.some(
+      pair =>
+        !Array.isArray(pair) ||
+        pair.length !== 2 ||
+        pair.some(value => typeof value !== 'string' || !value),
+    )
+  ) {
+    throw new Error('Invalid Spark spent tags');
+  }
+  return tagsandtxids;
+};
+
 export const syncTagsOnce = async (): Promise<SetsUpdateResult> => {
-  try {
-    const localTags = await db.readData<{
-      tags: string[];
-      txHashes: string[][];
-    }>(DB_DATA_KEYS.usedCoinsTags);
+  const local = await db.readData<{
+    tags: string[];
+    txHashes: [string, string][];
+  }>(DB_DATA_KEYS.usedCoinsTags);
 
-    const [txHashes, coinTags] = await Promise.all([
-      wallet.getUsedCoinsTagsTxHashes(0),
-      wallet.getUsedSparkCoinsTags(0),
-    ]);
-
+  // The pair RPC takes a count to skip. Include the last known spend to
+  // detect a changed or shortened chain before appending anything.
+  const cached = local?.txHashes ?? [];
+  const overlap = cached[cached.length - 1];
+  const offset = Math.max(0, cached.length - 1);
+  const pairs = await fetchTagPairs(offset);
+  let txHashes = pairs;
+  if (overlap && overlap[0] === pairs[0]?.[0] && overlap[1] === pairs[0]?.[1]) {
     if (
-      coinTags.tags.length === localTags?.tags?.length &&
-      txHashes.tagsandtxids.length === localTags?.txHashes?.length
+      pairs.length === 1 &&
+      local.tags?.length === cached.length &&
+      local.tags.every((tag, i) => tag === cached[i]?.[0])
     ) {
       return { tags: [] };
     }
-
-    await db.saveData(DB_DATA_KEYS.usedCoinsTags, {
-      tags: coinTags.tags,
-      txHashes: txHashes.tagsandtxids,
-    });
-
-    return coinTags;
-  } catch (error) {
-    throw error;
+    txHashes = cached.concat(pairs.slice(1));
+  } else if (offset) {
+    txHashes = await fetchTagPairs(0);
   }
+
+  const tags = txHashes.map(([tag]) => tag);
+  await db.saveData(DB_DATA_KEYS.usedCoinsTags, { tags, txHashes });
+  return { tags };
 };
 
 export const startTagSetSync = (options?: TagsSyncOptions) => {
