@@ -46,7 +46,7 @@
           </div>
         </div>
         <swap-looking-animation
-          v-if="(!decodedTx || !decodedTx.length) && !errorMsg"
+          v-if="decodedTx?.length === 0 && !errorMsg"
           style="height: 100px; margin-left: 100px"
         />
         <div v-if="decodedTx?.length">
@@ -78,9 +78,8 @@
         <div v-if="!decodedTx" class="provider-verify-transaction__error">
           <alert-icon />
           <p>
-            Warning: This transaction failed during simulation, which means this
-            transaction will most likely fail! We recommend to cancel and try
-            again!
+            Enkrypt could not verify all balance changes in this simulation.
+            We recommend cancelling and trying again.
           </p>
         </div>
       </div>
@@ -264,6 +263,7 @@ onBeforeMount(async () => {
     network.value as SolanaNetwork,
     TxType.value,
   )
+    .catch(() => null)
     .then(vals => {
       decodedTx.value = vals;
     })
