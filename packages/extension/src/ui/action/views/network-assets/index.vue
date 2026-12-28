@@ -144,40 +144,39 @@ const {
 } = accountInfoComposable(toRef(props, 'network'), toRef(props, 'accountInfo'));
 const selected: string = route.params.id as string;
 
+let assetRequestId = 0;
 const updateAssets = () => {
+  const requestId = ++assetRequestId;
+  const address = selectedAddress.value;
   isFetchError.value = false;
-  isLoading.value = true;
+  isLoading.value = !!address;
   assets.value = [];
-  const currentNetwork = selectedNetworkName.value;
-  if (props.accountInfo.selectedAccount?.address) {
-    props.network
-      .getAllTokenInfo(props.accountInfo.selectedAccount?.address || '')
-      .then(_assets => {
-        if (selectedNetworkName.value !== currentNetwork) return;
-        assets.value = _assets;
-        isLoading.value = false;
-      })
-      .catch(e => {
-        console.error(e);
-        if (selectedNetworkName.value !== currentNetwork) return;
-        isFetchError.value = true;
-        isLoading.value = false;
-        assets.value = [];
-      });
-  }
+  if (!address) return;
+  props.network
+    .getAllTokenInfo(address)
+    .then(_assets => {
+      if (requestId !== assetRequestId) return;
+      assets.value = _assets;
+      isLoading.value = false;
+    })
+    .catch(e => {
+      if (requestId !== assetRequestId) return;
+      console.error(e);
+      isFetchError.value = true;
+      isLoading.value = false;
+    });
 };
-let firoRefreshId = 0;
 
 // Updates the Firo row in place when a balance changes; updateAssets would
 // empty the list and show the loader.
 const refreshFiroAssets = () => {
   const address = selectedAddress.value;
   if (!address || isLoading.value || isFetchError.value) return;
-  const refreshId = ++firoRefreshId;
+  const refreshId = ++assetRequestId;
   props.network
     .getAllTokenInfo(address)
     .then(_assets => {
-      if (refreshId !== firoRefreshId || isLoading.value) return;
+      if (refreshId !== assetRequestId || isLoading.value) return;
       if (selectedNetworkName.value !== NetworkNames.Firo) return;
       if (selectedAddress.value !== address) return;
       assets.value = _assets;
