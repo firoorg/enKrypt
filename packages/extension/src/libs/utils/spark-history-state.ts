@@ -61,6 +61,62 @@ class SparkHistoryState {
     });
   }
 
+  // Older send pages stored the recipient under the sending Spark address.
+  // Copy those rows without deleting the original or replacing newer sends.
+  async importLegacySends(
+    address: string,
+    options: ActivityOptions,
+  ): Promise<void> {
+    const id = this.getActivityId({ ...options, address });
+    const legacy: Record<string, Activity[]> | null =
+      await this.#legacyStorage.get(id);
+    const sends = legacy?.[STORAGE_KEY]?.filter(
+      a => a.type === ActivityType.transaction,
+    );
+    if (!sends?.length) return;
+
+    return sparkHistoryWriteLock.run(async () => {
+      const activities = await this.getAllActivities(options);
+      const synced = await this.getSyncedSignatures(options);
+      let changed = false;
+      for (const send of sends) {
+        const hash = send.transactionHash;
+        const existing = activities.find(
+          a =>
+            a.transactionHash === hash &&
+            (hash ||
+              (a.timestamp === send.timestamp &&
+                a.to === send.to &&
+                a.value === send.value)),
+        );
+        if (existing) {
+          if (
+            !(hash in synced) &&
+            existing.type !== ActivityType.spark_transaction
+          )
+            continue;
+          const status = existing.status;
+          // Keep the net debit for a self-send already corrected by sync.
+          const value = send.isIncoming ? existing.value : send.value;
+          Object.assign(existing, send, { status, value, isIncoming: false });
+        } else {
+          activities.push(send);
+        }
+        delete synced[hash];
+        changed = true;
+      }
+      if (!changed) return;
+      activities.sort((a, b) => b.timestamp - a.timestamp);
+      await this.#setActivities(
+        activities.slice(0, MAX_SPARK_ACTIVITIES),
+        options,
+      );
+      await this.#storage.set(this.#getSyncedId(options), {
+        [SYNCED_STORAGE_KEY]: synced,
+      });
+    });
+  }
+
   // Keep recipients recorded by the send page when refreshing the status.
   async upsertSyncedActivities(
     activity: Activity[],

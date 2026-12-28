@@ -194,6 +194,33 @@ describe('SparkHistoryState', () => {
     expect(namespaceKeys('ActivityState')).toEqual([id]);
   });
 
+  it('imports sends keyed by the actual Spark address without losing recipients', async () => {
+    const state = new SparkHistoryState();
+    const oldId = state.getActivityId({ ...sparkOptions, address: 'spark-A' });
+    saveLegacy(oldId, [
+      makeActivity('send', 2000),
+      makeActivity('', 1000, 'failed'),
+    ]);
+    await state.upsertSyncedActivities(
+      [{ ...makeActivity('send', 2500, 'success'), to: 'Hidden' }],
+      { send: 'sig' },
+      sparkOptions,
+    );
+    await state.addActivities([makeActivity('new', 3000)], sparkOptions);
+    await state.importLegacySends('spark-A', sparkOptions);
+    await state.importLegacySends('spark-A', sparkOptions);
+
+    const rows = await state.getAllActivities(sparkOptions);
+    expect(hashes(rows)).toEqual(['new', 'send', '']);
+    expect(rows[1]).toMatchObject({
+      to: 'to',
+      status: 'success',
+      timestamp: 2000,
+    });
+    expect(await state.getSyncedSignatures(sparkOptions)).toEqual({});
+    expect(namespaceKeys('ActivityState')).toEqual([oldId]);
+  });
+
   describe('upsertSyncedActivities', () => {
     const synced = (hash: string, value: string, timestamp = 1000) =>
       ({

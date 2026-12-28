@@ -336,6 +336,10 @@ const withFiroWalletHistory = async (all: Activity[]): Promise<Activity[]> => {
     .map(account => props.network.displayAddress(account.address))
     .filter(address => address !== activityAddress.value);
   const sparkOptions = getSparkHistoryOptions(props.network.name);
+  const sparkAddress = props.accountInfo.sparkAccount?.defaultAddress;
+  if (sparkAddress) {
+    await sparkHistoryState.importLegacySends(sparkAddress, sparkOptions);
+  }
   const sources: ActivityOptions[] = [
     sparkOptions,
     ...otherAddresses.map(address => ({
@@ -396,15 +400,22 @@ const { isTooOldForSparkStatusCheck, startActivityLoad, finishActivityLoad } =
     checkActivity,
   });
 
+let loadVersion = 0;
 const setActivities = () => {
+  // The Spark address can arrive after the public account. Ignore an older
+  // response and avoid installing a second set of status timers on refresh.
+  const version = ++loadVersion;
+  activityCheckTimers.forEach(timer => clearInterval(timer));
+  activityCheckTimers.length = 0;
   activities.value = [];
   isNoActivity.value = false;
   if (props.accountInfo.selectedAccount) {
     startActivityLoad();
     props.network
       .getAllActivity(activityAddress.value)
-      .then(withFiroWalletHistory)
+      .then(all => (version === loadVersion ? withFiroWalletHistory(all) : []))
       .then(all => {
+        if (version !== loadVersion) return;
         activities.value = all;
         isNoActivity.value = all.length === 0;
         activities.value.forEach(act => {
@@ -429,13 +440,17 @@ const setActivities = () => {
   } else activities.value = [];
 };
 
-watch([selectedAddress, selectedNetworkName], setActivities);
-onMounted(() => {
-  setActivities();
-  activityCheckTimers.forEach(timer => clearInterval(timer));
-  activityCheckTimers.length = 0;
-});
+watch(
+  [
+    selectedAddress,
+    selectedNetworkName,
+    () => props.accountInfo.sparkAccount?.defaultAddress,
+  ],
+  setActivities,
+);
+onMounted(setActivities);
 onUnmounted(() => {
+  loadVersion++;
   activityCheckTimers.forEach(timer => clearInterval(timer));
   activityCheckTimers.length = 0;
 });
