@@ -90,14 +90,17 @@ export const useSynchronizeSparkState = (
           }
 
           // Spends can confirm without a new set being downloaded.
-          const coins = await markCoinsAsUsed(walletId, resetId);
+          const { coins, revision } = await markCoinsAsUsed(walletId, resetId);
           if (controller.signal.aborted) return;
           await onBalanceCalculated?.();
           if (controller.signal.aborted) return;
           sparkUnusedTxDetails.value = {
             coins,
             ownedAddresses,
-            history: getSparkHistoryOptions(name, walletId, resetId),
+            history: {
+              ...getSparkHistoryOptions(name, walletId, resetId),
+              revision,
+            },
           };
           isTagFetchPending.value = false;
           isSyncFailed.value = false;

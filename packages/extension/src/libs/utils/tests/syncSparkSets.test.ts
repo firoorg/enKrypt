@@ -328,7 +328,11 @@ describe('spent tag synchronization', () => {
         { ...output, tag: 'b', value: 50n, isUsed: false },
       ];
       await db.saveData(keys.myCoins, scanned);
-      const saved = await markCoinsAsUsed('wallet', resetId);
+      const { coins: saved, revision } = await markCoinsAsUsed(
+        'wallet',
+        resetId,
+      );
+      expect(revision).toBe('initial');
       expect(sumSparkCoins(saved)).toBe('0');
       const txHashes = empty ? [] : [['x', '3']];
       wallet.getUsedCoinsTagsTxHashes.mockImplementation(
@@ -337,7 +341,7 @@ describe('spent tag synchronization', () => {
       await syncCoinSetsOnce();
       if (!empty)
         await db.saveData(keys.myCoins, keepSpentFlags(saved, scanned));
-      const updated = await markCoinsAsUsed('wallet', resetId);
+      const { coins: updated } = await markCoinsAsUsed('wallet', resetId);
       expect(updated[0]).toMatchObject({ isUsed: true, txHash: null });
       expect(updated[1]).toMatchObject({ isUsed: false, txHash: null });
       expect(sumSparkCoins(await db.readData(keys.myCoins))).toBe('50');

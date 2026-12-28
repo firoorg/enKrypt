@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import 'fake-indexeddb/auto';
+import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 
 const { areas, multiGetTransactionByTxid } = vi.hoisted(() => ({
   areas: new Map<string, Map<string, unknown>>(),
@@ -367,6 +368,27 @@ describe('rebuildSparkHistory', () => {
     await rebuildSparkHistory({ coins, network });
     expect(await getRows()).toHaveLength(3);
     expect(multiGetTransactionByTxid).not.toHaveBeenCalled();
+  });
+
+  it('ignores a full scan delayed behind a newer chain revision in another tab', async () => {
+    await new IndexedDBHelper().saveData(DB_DATA_KEYS.sparkSync, {
+      revision: 'new',
+      pendingScan: false,
+    });
+    const current = { ...sparkOptions, revision: 'new' };
+    await rebuildSparkHistory({
+      coins: [makeCoin(500, txid(1))],
+      network,
+      history: current,
+    });
+    await rebuildSparkHistory({
+      coins,
+      network,
+      history: { ...sparkOptions, revision: 'old' },
+    });
+    expect(await getRows()).toMatchObject([
+      { transactionHash: txid(1), value: '500' },
+    ]);
   });
 
   it('discards details when another tab corrects a receipt and detaches a spend during lookup', async () => {

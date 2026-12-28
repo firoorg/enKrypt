@@ -12,11 +12,9 @@ export type SyncedSparkCoin = MyCoinModel & {
 
 const db = new IndexedDBHelper();
 
-export const markCoinsAsUsed = async (
-  walletId: string,
-  resetId?: string,
-): Promise<SyncedSparkCoin[]> => {
+export const markCoinsAsUsed = async (walletId: string, resetId?: string) => {
   let updatedCoins: SyncedSparkCoin[] = [];
+  let revision: string | undefined;
   // A scan in another tab must never be overwritten by stale spent flags.
   await db.updateMany(
     [
@@ -38,6 +36,7 @@ export const markCoinsAsUsed = async (
       if (wallet !== walletId || reset !== resetId || sync?.pendingScan)
         throw new Error('Spark wallet or sets changed before updating spends');
       if (!usedCoinsTags?.tags) throw new Error('Missing Spark spent tags');
+      revision = sync?.revision;
       const coinsTagsSet = new Set(usedCoinsTags.tags);
       const txHashesMap = new Map(usedCoinsTags.txHashes || []);
       updatedCoins = myCoins.map(coin => {
@@ -62,5 +61,5 @@ export const markCoinsAsUsed = async (
       };
     },
   );
-  return updatedCoins;
+  return { coins: updatedCoins, revision };
 };

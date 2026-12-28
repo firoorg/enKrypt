@@ -4,7 +4,7 @@ import { Activity, ActivityStatus, ActivityType } from '@/types/activity';
 import { InternalStorageNamespace } from '@/types/provider';
 import {
   getSparkHistoryOptions,
-  getSparkResetId,
+  isCurrentSparkHistory,
   withSparkHistoryLock,
   type SparkHistoryOptions,
 } from './spark-history';
@@ -60,7 +60,7 @@ const writeHistory = (
   write: () => Promise<void>,
 ) =>
   withSparkHistoryLock(async () => {
-    if (options.resetId === (await getSparkResetId())) await write();
+    if (await isCurrentSparkHistory(options)) await write();
   });
 
 /**
