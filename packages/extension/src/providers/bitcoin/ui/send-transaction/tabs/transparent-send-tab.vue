@@ -91,6 +91,7 @@
       />
       <send-fee-select
         :in-swap="false"
+        :exact="network.name === NetworkNames.Firo"
         :selected="selectedFee"
         :fee="gasCostValues[selectedFee]"
         @open-popup="toggleSelectFee"
@@ -99,6 +100,7 @@
       <transaction-fee-view
         v-model="isOpenSelectFee"
         :fees="gasCostValues"
+        :exact="network.name === NetworkNames.Firo"
         :selected="selectedFee"
         :is-header="true"
         @gas-type-changed="selectFee"

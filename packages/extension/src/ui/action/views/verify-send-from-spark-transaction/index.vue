@@ -43,7 +43,7 @@
           </div>
           <template v-else-if="builtTx">
             <verify-transaction-amount :token="displayToken" />
-            <verify-transaction-fee :fee="feeInfo" />
+            <verify-transaction-fee exact :fee="feeInfo" />
             <p class="verify-transaction__total">
               Total from your Spark balance: {{ totalText }}
               {{ txData.toToken.symbol }}

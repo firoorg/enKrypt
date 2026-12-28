@@ -32,7 +32,7 @@
           />
           <template v-if="preparedMint">
             <verify-transaction-amount :token="displayToken" />
-            <verify-transaction-fee :fee="displayFee" />
+            <verify-transaction-fee exact :fee="displayFee" />
           </template>
           <p v-else-if="!errorMsg" class="verify-transaction__description">
             Calculating mint fee…
