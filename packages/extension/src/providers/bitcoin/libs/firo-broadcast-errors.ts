@@ -19,3 +19,11 @@ const getErrorText = (error: unknown): string => {
  * Electrum rejects with a plain string, so strings are checked too. */
 export const isAlreadyBroadcastError = (error: unknown): boolean =>
   ALREADY_BROADCAST_PATTERN.test(getErrorText(error));
+
+export class FiroElectrumUnavailableError extends Error {}
+
+export class FiroBroadcastPendingError extends Error {
+  constructor(readonly txid: string) {
+    super('Could not confirm broadcast. Check activity before sending again.');
+  }
+}

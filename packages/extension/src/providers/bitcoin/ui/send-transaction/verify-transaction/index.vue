@@ -55,7 +55,7 @@
           <base-button
             title="Confirm and send"
             :click="sendAction"
-            :disabled="isProcessing"
+            :disabled="isProcessing || broadcastPending"
           />
         </div>
       </div>
@@ -99,6 +99,7 @@ import CustomScrollbar from '@action/components/custom-scrollbar/index.vue';
 import { BitcoinNetwork } from '@/providers/bitcoin/types/bitcoin-network';
 import BitcoinAPI from '@/providers/bitcoin/libs/api';
 import { trackSendEvents } from '@/libs/metrics';
+import { FiroBroadcastPendingError } from '@/providers/bitcoin/libs/firo-broadcast-errors';
 import { SendEventType } from '@/libs/metrics/types';
 import RateState from '@/libs/rate-state';
 import { useRateStore } from '@action/store/rate-store';
@@ -120,6 +121,7 @@ const txData: VerifyTransactionParams = JSON.parse(
 );
 const isNft = ref(txData.isNFT);
 const isProcessing = ref(false);
+const broadcastPending = ref(false);
 const network = ref<BitcoinNetwork>(DEFAULT_BTC_NETWORK);
 const isSendDone = ref(false);
 const account = ref<EnkryptAccount>();
@@ -146,6 +148,7 @@ const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 const sendAction = async () => {
+  if (isProcessing.value || broadcastPending.value) return;
   isProcessing.value = true;
   errorMsg.value = '';
   trackSendEvents(SendEventType.SendApprove, {
@@ -224,18 +227,25 @@ const sendAction = async () => {
         }
       })
       .catch(error => {
-        trackSendEvents(SendEventType.SendFailed, {
-          network: network.value.name,
-          error: error.message,
-        });
-        txActivity.status = ActivityStatus.failed;
+        if (error instanceof FiroBroadcastPendingError) {
+          broadcastPending.value = true;
+          txActivity.transactionHash = error.txid;
+        } else {
+          trackSendEvents(SendEventType.SendFailed, {
+            network: network.value.name,
+            error: error.message,
+          });
+          txActivity.status = ActivityStatus.failed;
+        }
         activityState.addActivities([txActivity], {
-          address: txData.fromAddress,
+          address:
+            network.value.name === NetworkNames.Firo
+              ? txActivity.from
+              : txData.fromAddress,
           network: network.value.name,
         });
         isProcessing.value = false;
         errorMsg.value = getErrorMessage(error);
-        console.error('ERROR', error);
       });
   } catch (error) {
     isProcessing.value = false;

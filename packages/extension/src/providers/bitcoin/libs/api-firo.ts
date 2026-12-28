@@ -8,7 +8,11 @@ import { address, type SignerAsync } from 'bitcoinjs-lib';
 import type { EnkryptAccount } from '@enkryptcom/types';
 import { Transaction as FTransaction } from 'bitcoinjs-lib-firo';
 import { validateFiroInputs } from './validate-firo-inputs';
-import { isAlreadyBroadcastError } from './firo-broadcast-errors';
+import {
+  FiroBroadcastPendingError,
+  FiroElectrumUnavailableError,
+  isAlreadyBroadcastError,
+} from './firo-broadcast-errors';
 
 class API implements ProviderAPIInterface {
   node: string;
@@ -152,6 +156,8 @@ class API implements ProviderAPIInterface {
   }
 
   async broadcastTx(rawtx: string): Promise<{ txid: string }> {
+    const txid = FTransaction.fromHex(rawtx).getId();
+    let rejected = false;
     try {
       const res = await fetch(`${this.node}/insight-api-zcoin/tx/send`, {
         method: 'POST',
@@ -167,49 +173,39 @@ class API implements ProviderAPIInterface {
       try {
         response = JSON.parse(text);
       } catch {
-        throw new Error(text);
+        response = text;
       }
-      if (!res.ok || typeof response?.txid !== 'string') {
-        const message = [response, response?.message, response?.error].find(
-          value => typeof value === 'string' && value,
-        );
-        throw new Error(message || text);
-      }
-      return { txid: response.txid };
-    } catch (err) {
-      if (isAlreadyBroadcastError(err)) {
-        return this.#getAlreadyBroadcastTxid(rawtx, err);
-      }
-      console.error(
-        'Firo broadcastTx via explorer API failed, falling back to electrum:',
-        err,
-      );
-      try {
-        const txid = await this.#wallet.broadcastTransaction(rawtx);
+      if (res.ok && response?.txid === txid) return { txid };
+      if (
+        !response?.txid &&
+        [response, response?.error].some(isAlreadyBroadcastError)
+      ) {
         return { txid };
-      } catch (electrumErr) {
-        if (isAlreadyBroadcastError(electrumErr)) {
-          return this.#getAlreadyBroadcastTxid(rawtx, err);
-        }
-        console.error('Firo broadcastTx electrum fallback failed:', electrumErr);
-        return Promise.reject(err);
+      }
+      rejected = res.status === 400 || res.status === 422;
+    } catch {
+      // A lost reply does not tell us whether the transaction was accepted.
+    }
+
+    try {
+      if ((await this.#wallet.broadcastTransaction(rawtx)) === txid) {
+        return { txid };
+      }
+    } catch (error) {
+      if (isAlreadyBroadcastError(error)) return { txid };
+      // Electrum reports node rejections as strings and socket failures as
+      // Errors. Only fail when neither transport could have accepted the tx.
+      if (
+        rejected &&
+        (typeof error === 'string' ||
+          error instanceof FiroElectrumUnavailableError)
+      ) {
+        throw new Error('Firo transaction rejected');
       }
     }
-  }
 
-  /** The node already has this transaction, so an earlier broadcast went
-   * through: report it as sent. Never reports success without a txid. */
-  #getAlreadyBroadcastTxid(rawtx: string, error: unknown): { txid: string } {
-    try {
-      return { txid: FTransaction.fromHex(rawtx).getId() };
-    } catch {
-      throw error;
-    }
-  }
-
-  async broadcastTxElectrum(txHex: string): Promise<{ txid: string }> {
-    const txid = await this.#wallet.broadcastTransaction(txHex);
-    return { txid };
+    if ((await this.getRawTransaction(txid)) === rawtx) return { txid };
+    throw new FiroBroadcastPendingError(txid);
   }
 
   async getSpendableUtxosWithKeyPairs(account: EnkryptAccount): Promise<{

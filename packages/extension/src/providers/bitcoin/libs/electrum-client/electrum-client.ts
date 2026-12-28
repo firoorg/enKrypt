@@ -1,4 +1,5 @@
 import FiroElectrumClient from './firo-electrum-client';
+import { FiroElectrumUnavailableError } from '../firo-broadcast-errors';
 import {
   AnonymitySetMetaModel,
   FullTransactionModel,
@@ -355,10 +356,10 @@ export default class FiroElectrum {
   }
 
   async broadcast(hex: string): Promise<string> {
-    const broadcast: string =
-      (await this.mainClient?.blockchain_transaction_broadcast(hex)) as string;
-
-    return broadcast;
+    if (!this.mainClient) {
+      throw new FiroElectrumUnavailableError('Electrum is disconnected');
+    }
+    return this.mainClient.blockchain_transaction_broadcast(hex);
   }
 
   async getLatestSetId(): Promise<number> {

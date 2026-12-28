@@ -71,7 +71,9 @@
           <base-button
             title="Confirm and send"
             :click="sendAction"
-            :disabled="isProcessing || isBuilding || !builtTx"
+            :disabled="
+              isProcessing || broadcastPending || isBuilding || !builtTx
+            "
           />
         </div>
       </div>
@@ -118,6 +120,7 @@ import SparkHistoryState from '@/libs/utils/spark-history-state';
 import CustomScrollbar from '@action/components/custom-scrollbar/index.vue';
 import { BitcoinNetwork } from '@/providers/bitcoin/types/bitcoin-network';
 import { trackSendEvents } from '@/libs/metrics';
+import { FiroBroadcastPendingError } from '@/providers/bitcoin/libs/firo-broadcast-errors';
 import { SendEventType } from '@/libs/metrics/types';
 import { VerifyTransactionParams } from '@/providers/bitcoin/ui/types';
 import {
@@ -148,6 +151,7 @@ const txData: VerifyTransactionParams = JSON.parse(
 );
 
 const isProcessing = ref(false);
+const broadcastPending = ref(false);
 const network = ref<BitcoinNetwork>(DEFAULT_BTC_NETWORK);
 const isSendDone = ref(false);
 const isPopup: boolean = getCurrentContext() === 'new-window';
@@ -328,15 +332,15 @@ const close = () => {
 };
 
 const sendAction = async () => {
-  // Broadcasting needs no key, but the coin sync right after it does. The
-  // secret may have expired while the user waited on a long build, so ask
-  // for the password now, with the built spend still on screen.
-  if (!(await firoWallet.hasSecret())) {
-    askForPassword(sendAction);
-    return;
-  }
+  if (isProcessing.value || broadcastPending.value) return;
   try {
     isProcessing.value = true;
+    // The secret needed for coin sync may have expired during a long build.
+    if (!(await firoWallet.hasSecret())) {
+      isProcessing.value = false;
+      askForPassword(sendAction);
+      return;
+    }
     errorMsg.value = '';
     trackSendEvents(SendEventType.SendApprove, {
       network: network.value.name,
@@ -379,30 +383,33 @@ const sendAction = async () => {
     await sparkSendLock.run(async () => {
       const { hex: rawTx, selectedTags } = built;
 
-      console.debug('rawTx in vue', rawTx?.slice(0, 14));
-
       let txid: string;
       try {
         ({ txid } = await api.broadcastTx(rawTx));
       } catch (error: any) {
-        trackSendEvents(SendEventType.SendFailed, {
-          network: network.value.name,
-          error: error.message,
-        });
-        txActivity.status = ActivityStatus.failed;
-        activityState.addActivities(
-          [txActivity],
-          getSparkHistoryOptions(network.value.name),
-        );
+        if (error instanceof FiroBroadcastPendingError) {
+          broadcastPending.value = true;
+          errorMsg.value = error.message;
+          txid = error.txid;
+        } else {
+          trackSendEvents(SendEventType.SendFailed, {
+            network: network.value.name,
+            error: error.message,
+          });
+          txActivity.status = ActivityStatus.failed;
+          activityState.addActivities(
+            [txActivity],
+            getSparkHistoryOptions(network.value.name),
+          );
 
-        isProcessing.value = false;
-        errorMsg.value = getErrorMessage(error);
-        console.error('ERROR', error);
-        return;
+          isProcessing.value = false;
+          errorMsg.value = getErrorMessage(error);
+          return;
+        }
       }
 
-      // The transaction is on the network from here on, so nothing below may
-      // turn the send into a failure.
+      // A lost reply may still have spent the coins. Keep their tags reserved
+      // until sync confirms the transaction or the pending reservation expires.
       try {
         await markCoinsAsPendingSpent(selectedTags, txid);
       } catch (error) {
@@ -410,9 +417,11 @@ const sendAction = async () => {
       }
 
       try {
-        trackSendEvents(SendEventType.SendComplete, {
-          network: network.value.name,
-        });
+        if (!broadcastPending.value) {
+          trackSendEvents(SendEventType.SendComplete, {
+            network: network.value.name,
+          });
+        }
       } catch (error) {
         console.error('Failed to track Spark send', error);
       }
@@ -430,6 +439,11 @@ const sendAction = async () => {
           console.error('Failed to save Spark send to history', error);
         });
 
+      if (broadcastPending.value) {
+        isProcessing.value = false;
+        emits('update:spark-state-changed', network.value);
+        return;
+      }
       isSendDone.value = true;
       if (getCurrentContext() === 'popup') {
         setTimeout(() => {

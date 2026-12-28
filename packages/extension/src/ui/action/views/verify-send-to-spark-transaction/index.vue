@@ -59,7 +59,7 @@
           <base-button
             title="Confirm and send"
             :click="sendAction"
-            :disabled="isProcessing || !preparedMint"
+            :disabled="isProcessing || broadcastPending || !preparedMint"
           />
         </div>
       </div>
@@ -82,6 +82,7 @@ import ActivityState from '@/libs/activity-state';
 import PublicKeyRing from '@/libs/keyring/public-keyring';
 import { getCurrentContext } from '@/libs/messenger/extension';
 import { trackSendEvents } from '@/libs/metrics';
+import { FiroBroadcastPendingError } from '@/providers/bitcoin/libs/firo-broadcast-errors';
 import { SendEventType } from '@/libs/metrics/types';
 import { prepareMint } from '@/libs/spark-handler/prepareMint';
 import { DEFAULT_BTC_NETWORK, getNetworkByName } from '@/libs/utils/networks';
@@ -123,6 +124,7 @@ const txData: VerifyTransactionParams = JSON.parse(
 );
 
 const isProcessing = ref(false);
+const broadcastPending = ref(false);
 const network = ref<BitcoinNetwork>(DEFAULT_BTC_NETWORK);
 const isSendDone = ref(false);
 const account = ref<EnkryptAccount>();
@@ -206,7 +208,8 @@ const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 const sendAction = async () => {
-  if (isProcessing.value || !preparedMint.value) return;
+  if (isProcessing.value || broadcastPending.value || !preparedMint.value)
+    return;
   try {
     isProcessing.value = true;
     errorMsg.value = '';
@@ -271,19 +274,23 @@ const sendAction = async () => {
         }
       })
       .catch(error => {
-        trackSendEvents(SendEventType.SendFailed, {
-          network: network.value.name,
-          error: error.message,
-        });
-        txActivity.status = ActivityStatus.failed;
+        if (error instanceof FiroBroadcastPendingError) {
+          broadcastPending.value = true;
+          txActivity.transactionHash = error.txid;
+        } else {
+          trackSendEvents(SendEventType.SendFailed, {
+            network: network.value.name,
+            error: error.message,
+          });
+          txActivity.status = ActivityStatus.failed;
+        }
         activityState.addActivities([txActivity], {
-          address: txData.fromAddress,
+          address: txActivity.from,
           network: network.value.name,
         });
 
         isProcessing.value = false;
         errorMsg.value = getErrorMessage(error);
-        console.error('ERROR', error);
       });
   } catch (e: any) {
     trackSendEvents(SendEventType.SendFailed, {
