@@ -566,7 +566,10 @@ const updateActiveBalances = async (
   }
 };
 
+let addressRequestId = 0;
 const checkAddress = async (activeAccount: EnkryptAccount) => {
+  const request = addressRequestId;
+  const networkRequest = networkRequestId;
   const network = currentNetwork.value;
   isAddressRestricted.value = {
     isRestricted: false,
@@ -576,16 +579,20 @@ const checkAddress = async (activeAccount: EnkryptAccount) => {
     network.displayAddress(activeAccount.address),
   );
   if (
+    request !== addressRequestId ||
+    networkRequest !== networkRequestId ||
+    manuallyLocked.value ||
     currentNetwork.value !== network ||
     accountHeaderData.value.selectedAccount?.address !== activeAccount.address
   )
-    return;
+    return false;
   if (isRestricted) {
     isAddressRestricted.value = {
       isRestricted,
       address: network.displayAddress(activeAccount.address),
     };
   }
+  return !isRestricted;
 };
 
 const onSelectedSubnetworkChange = async (id: string) => {
@@ -595,39 +602,54 @@ const onSelectedSubnetworkChange = async (id: string) => {
 };
 
 const onSelectedAddressChanged = async (newAccount: EnkryptAccount) => {
+  const request = ++addressRequestId;
+  const networkRequest = networkRequestId;
+  const network = currentNetwork.value;
+  const isCurrent = () =>
+    request === addressRequestId &&
+    networkRequest === networkRequestId &&
+    !manuallyLocked.value &&
+    network === currentNetwork.value &&
+    accountHeaderData.value.selectedAccount?.address === newAccount.address;
   accountHeaderData.value.sparkAccount = null;
   accountHeaderData.value.selectedAccount = newAccount;
-  void loadSparkAccountInfo(currentNetwork.value, newAccount.address);
+  void loadSparkAccountInfo(network, newAccount.address);
 
-  await checkAddress(newAccount);
-  if (!isAddressRestricted.value.isRestricted) {
+  if (!(await checkAddress(newAccount))) return;
+  // Finish each storage write before another selection publishes. A late
+  // write must not overwrite the account chosen by a newer selection.
+  await networkUpdates.run(async () => {
+    if (!isCurrent()) return;
     const accountStates = {
       [ProviderName.ethereum]: EVMAccountState,
       [ProviderName.bitcoin]: BTCAccountState,
       [ProviderName.solana]: SolAccountState,
     };
-    if (Object.keys(accountStates).includes(currentNetwork.value.provider)) {
+    const { domain, tabId } = await domainState.getCurrentTabInfo();
+    if (!isCurrent()) return;
+    if (Object.keys(accountStates).includes(network.provider)) {
       const AccountState = new accountStates[
-        currentNetwork.value.provider as keyof typeof accountStates
+        network.provider as keyof typeof accountStates
       ]();
-      const domain = await domainState.getCurrentDomain();
-      AccountState.addApprovedAddress(newAccount.address, domain);
+      await AccountState.addApprovedAddress(newAccount.address, domain);
     }
+    if (!isCurrent()) return;
     await domainState.setSelectedAddress(newAccount.address);
+    if (!isCurrent()) return;
     await sendToBackgroundFromAction({
       message: JSON.stringify({
         method: InternalMethods.sendToTab,
         params: [
           {
             method: MessageMethod.changeAddress,
-            params: [currentNetwork.value.displayAddress(newAccount.address)],
+            params: [network.displayAddress(newAccount.address)],
           },
         ],
       }),
-      provider: currentNetwork.value.provider,
-      tabId: await domainState.getCurrentTabId(),
+      provider: network.provider,
+      tabId,
     });
-  }
+  });
 };
 const showNetworkMenu = computed(() => {
   const selected = route.params.id as string;
