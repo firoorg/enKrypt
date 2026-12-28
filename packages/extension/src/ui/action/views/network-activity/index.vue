@@ -64,7 +64,10 @@
 <script setup lang="ts">
 import BaseButton from '@action/components/base-button/index.vue';
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
-import { rebuildSparkHistory } from '@/libs/utils/updateAndSync/rebuildSparkHistory';
+import {
+  HIDDEN_SPARK_ADDRESS,
+  rebuildSparkHistory,
+} from '@/libs/utils/updateAndSync/rebuildSparkHistory';
 import type { SyncedSparkCoin } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
 import NetworkActivityTotal from './components/network-activity-total.vue';
 import NetworkActivityAction from './components/network-activity-action.vue';
@@ -397,7 +400,14 @@ const withFiroWalletHistory = async (all: Activity[]): Promise<Activity[]> => {
       extra.push(act);
     }
   });
-  return [...selected, ...extra].sort((a, b) => b.timestamp - a.timestamp);
+  // Fresh and cached public receipts from Spark can lack a sender address.
+  return [...selected, ...extra]
+    .map(act =>
+      act.isIncoming && !act.from
+        ? { ...act, from: HIDDEN_SPARK_ADDRESS }
+        : act,
+    )
+    .sort((a, b) => b.timestamp - a.timestamp);
 };
 
 const { isSparkActivity, startActivityLoad, finishActivityLoad } =
