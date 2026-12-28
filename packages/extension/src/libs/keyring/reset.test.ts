@@ -3,12 +3,16 @@ import KeyRingBase from './keyring';
 import { InternalMethods } from '@/types/messenger';
 import { InternalStorageNamespace } from '@/types/provider';
 
-const { send, clear, clearSpark, unlock } = vi.hoisted(() => ({
-  send: vi.fn(),
-  clear: vi.fn(),
-  clearSpark: vi.fn(),
-  unlock: vi.fn(),
-}));
+const { send, clear, clearSpark, unlock, walletVersion, rename } = vi.hoisted(
+  () => ({
+    send: vi.fn(),
+    clear: vi.fn(),
+    clearSpark: vi.fn(),
+    unlock: vi.fn(),
+    walletVersion: vi.fn(),
+    rename: vi.fn(),
+  }),
+);
 vi.mock('@action/db/indexedDB', () => ({
   IndexedDBHelper: class {
     resetDB = clearSpark;
@@ -27,11 +31,15 @@ vi.mock('@enkryptcom/keyring', () => ({
   default: class {
     lock() {}
     unlockMnemonic = unlock;
+    getWalletVersion = walletVersion;
+    renameAccount = rename;
   },
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  walletVersion.mockResolvedValue('original');
+  rename.mockResolvedValue({});
 });
 
 it('locks the background before clearing wallet storage', async () => {
@@ -100,4 +108,32 @@ it('cancels authentication while waiting for permission to read keys', async () 
   background.lock();
   await expect(pending).rejects.toThrow();
   expect(unlock).not.toHaveBeenCalled();
+});
+
+it('finishes a rename in another tab before deleting the keyring', async () => {
+  let finish!: () => void;
+  rename.mockReturnValueOnce(new Promise<void>(resolve => (finish = resolve)));
+  const pending = new KeyRingBase().renameAccount('account', 'new name');
+  await vi.waitFor(() => expect(rename).toHaveBeenCalledOnce());
+  send.mockResolvedValueOnce({ result: 'true' });
+  const reset = new KeyRingBase().reset();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  const erasedEarly = clear.mock.calls.length;
+  finish();
+  await Promise.all([pending, reset]);
+  expect(erasedEarly).toBe(0);
+  expect(clear).toHaveBeenCalled();
+});
+
+it('rejects writes after deletion and from an import unlocked before restore', async () => {
+  const tab = new KeyRingBase();
+  await tab.unlock('password');
+  walletVersion.mockResolvedValue(undefined);
+  await expect(tab.renameAccount('a', 'old')).rejects.toThrow();
+  walletVersion.mockResolvedValue('restored');
+  await expect(tab.renameAccount('a', 'old')).rejects.toThrow();
+  expect(rename).not.toHaveBeenCalled();
+  await tab.unlock('password');
+  await tab.renameAccount('a', 'new');
+  expect(rename).toHaveBeenCalledExactlyOnceWith('a', 'new');
 });

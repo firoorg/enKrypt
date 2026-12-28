@@ -96,6 +96,15 @@ class KeyRing {
     return false;
   }
 
+  // Encryption uses a fresh salt on every initialization, even when the
+  // same mnemonic is restored. No extra persistent identifier is needed.
+  async getWalletVersion(): Promise<string | undefined> {
+    const encrypted = await this.#storage.get(
+      configs.STORAGE_KEYS.ENCRYPTED_MNEMONIC,
+    );
+    return encrypted?.salt;
+  }
+
   #resetTimeout(): void {
     clearTimeout(this.#autoLock);
     this.#autoLock = setTimeout(() => this.lock(), this.autoLockTime);
