@@ -1844,6 +1844,7 @@ __metadata:
     ethereum-cryptography: "npm:^2.2.1"
     ethereumjs-abi: "npm:^0.6.8"
     eventemitter3: "npm:^5.0.4"
+    fake-indexeddb: "npm:6.2.9"
     fs-extra: "npm:^11.4.0"
     jdenticon: "npm:^3.3.0"
     jsdom: "npm:^29.1.1"
@@ -19593,6 +19594,13 @@ __metadata:
   version: 0.1.8
   resolution: "eyes@npm:0.1.8"
   checksum: 10/58480c1f4c8e80ae9d4147afa0e0cc3403e5a3d1fa9e0c17dd8418f87273762c40ab035919ed407f6ed0992086495b93ff7163eb2a1027f58ae70e3c847d6c08
+  languageName: node
+  linkType: hard
+
+"fake-indexeddb@npm:6.2.9":
+  version: 6.2.9
+  resolution: "fake-indexeddb@npm:6.2.9"
+  checksum: 10/bc9d76ef6d7cfdbdf5368b71c6457feed46269741979ef7a55e05b6188af1747f81fd2fb6506bb5662db9c883c546f4f96203a7cabd9f98ac436dda2db2a7b22
   languageName: node
   linkType: hard
 

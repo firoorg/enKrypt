@@ -2,6 +2,7 @@ import { AnonymitySetModel } from '@/providers/bitcoin/libs/electrum-client/abst
 
 export const DB_DATA_KEYS = {
   walletId: 'walletId',
+  resetId: 'resetId',
   sets: 'sets',
   myCoins: 'myCoins',
   usedCoinsTags: 'usedCoinsTags',
@@ -62,6 +63,9 @@ export class IndexedDBHelper {
     return new Promise<void>((resolve, reject) => {
       const store = this.getObjectStore('readwrite');
       store.clear();
+      // Invalidate pending derivations in every action tab, even on first use
+      // when the wallet ID was already absent before the reset.
+      store.put(crypto.randomUUID(), DB_DATA_KEYS.resetId);
       store.transaction.oncomplete = () => resolve();
       store.transaction.onabort = () => reject(store.transaction.error);
     });
@@ -69,15 +73,27 @@ export class IndexedDBHelper {
 
   // Keep the public chain data, but rescan private outputs on the first
   // upgrade or a change of wallet. Never persist key material here.
-  async activateSparkWallet(walletId: string): Promise<void> {
+  async activateSparkWallet(
+    walletId: string,
+    resetId: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (!walletId) throw new Error('Missing Spark wallet address');
     if (!this.db) await this.waitInit();
     return new Promise((resolve, reject) => {
       const store = this.getObjectStore('readwrite');
       store.transaction.oncomplete = () => resolve();
-      store.transaction.onabort = () => reject(store.transaction.error);
+      store.transaction.onabort = () =>
+        reject(
+          store.transaction.error ?? new Error('Spark activation cancelled'),
+        );
+      const reset = store.get(DB_DATA_KEYS.resetId);
       const request = store.get(DB_DATA_KEYS.walletId);
       request.onsuccess = () => {
+        if (signal?.aborted || reset.result !== resetId) {
+          store.transaction.abort();
+          return;
+        }
         if (request.result === walletId) return;
         store.delete(DB_DATA_KEYS.myCoins);
         store.delete(DB_DATA_KEYS.lastCheckedSetIndex);

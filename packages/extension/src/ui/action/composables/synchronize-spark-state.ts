@@ -7,8 +7,7 @@ import {
   SyncedSparkCoin,
 } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
 import { handleFiroSecretsError } from '@action/utils/firo-secrets-guard';
-import { getSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
-import { activateSparkWallet } from '@/libs/utils/updateAndSync/activateSparkWallet';
+import { loadSparkWallet } from '@/libs/utils/updateAndSync/activateSparkWallet';
 
 export const useSynchronizeSparkState = (
   networkRef: Ref<BaseNetwork | null>,
@@ -26,16 +25,16 @@ export const useSynchronizeSparkState = (
 
       isCoinFetchPending.value = true;
       isTagFetchPending.value = true;
-      let active = true;
+      const controller = new AbortController();
       let needsScan = true;
       let worker: Worker | undefined;
       let walletId: string;
 
       const scanCoins = async () => {
-        const key = await getSparkSpendKey();
-        walletId = await activateSparkWallet(key);
+        const { key, walletId: id } = await loadSparkWallet(controller.signal);
+        walletId = id;
         const seed = new Uint8Array(key);
-        if (!active) return;
+        if (controller.signal.aborted) return;
 
         const scanner = new Worker(
           new URL('../workers/sparkCoinInfoWorker.ts', import.meta.url),
@@ -65,16 +64,16 @@ export const useSynchronizeSparkState = (
             isTagFetchPending.value = true;
             isSyncFailed.value = false;
             await scanCoins();
-            if (!active) return;
+            if (controller.signal.aborted) return;
             needsScan = false;
             isCoinFetchPending.value = false;
           }
 
           // Spends can confirm without a new set being downloaded.
           const coins = await markCoinsAsUsed(walletId);
-          if (!active) return;
+          if (controller.signal.aborted) return;
           await onBalanceCalculated?.();
-          if (!active) return;
+          if (controller.signal.aborted) return;
           sparkUnusedTxDetails.value = coins;
           isTagFetchPending.value = false;
           isSyncFailed.value = false;
@@ -89,7 +88,7 @@ export const useSynchronizeSparkState = (
       });
 
       onCleanup(() => {
-        active = false;
+        controller.abort();
         stop();
         worker?.terminate();
         isCoinFetchPending.value = false;
