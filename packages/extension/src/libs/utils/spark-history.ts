@@ -26,7 +26,7 @@ export const isCurrentSparkHistory = async (options: SparkHistoryOptions) => {
 
 // Reset clears the entire storage namespace. Wait for any active writer and
 // keep queued replies out until the reset ID has changed and deletion is done.
-export const withSparkHistoryLock = (run: () => Promise<void>) =>
+export const withSparkHistoryLock = <T>(run: () => Promise<T>) =>
   navigator.locks.request('enkrypt-spark-history', run);
 
 export const isSparkHistoryOptions = (options: ActivityOptions): boolean =>

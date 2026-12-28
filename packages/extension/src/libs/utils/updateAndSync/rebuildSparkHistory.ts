@@ -8,6 +8,7 @@ import SparkHistoryState, {
 } from '@/libs/utils/spark-history-state';
 import {
   getActiveSparkHistoryOptions,
+  withSparkHistoryLock,
   type SparkHistoryOptions,
 } from '@/libs/utils/spark-history';
 import { SyncedSparkCoin } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
@@ -205,12 +206,16 @@ const runRebuild = async (
   const entries = classifySparkHistory(coins);
   if (coins.length && !entries.length) return true;
 
-  const [saved, signatures] = await Promise.all([
-    fetchDetails
-      ? sparkHistoryState.getAllActivities(options)
-      : sparkHistoryState.getStoredActivities(options),
-    sparkHistoryState.getSyncedSignatures(options),
-  ]);
+  // An older scan may have passed its revision check and still be writing.
+  // Wait for it before deciding what to detach, even on an empty scan.
+  const [saved, signatures] = await withSparkHistoryLock(() =>
+    Promise.all([
+      fetchDetails
+        ? sparkHistoryState.getAllActivities(options)
+        : sparkHistoryState.getStoredActivities(options),
+      sparkHistoryState.getSyncedSignatures(options),
+    ]),
+  );
   const savedByTxid = new Map(saved.map(act => [act.transactionHash, act]));
 
   const selfSends = new Set<string>();

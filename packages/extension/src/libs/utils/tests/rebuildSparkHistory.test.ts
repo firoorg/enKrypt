@@ -2,9 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import 'fake-indexeddb/auto';
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 
-const { areas, multiGetTransactionByTxid } = vi.hoisted(() => ({
+const { areas, multiGetTransactionByTxid, beforeWrite } = vi.hoisted(() => ({
   areas: new Map<string, Map<string, unknown>>(),
   multiGetTransactionByTxid: vi.fn(),
+  beforeWrite: vi.fn(),
 }));
 
 vi.mock('@/types/provider', () => ({
@@ -37,6 +38,7 @@ vi.mock('@/libs/common/browser-storage', async () => {
       return item === undefined ? {} : { [key]: clone(item) };
     }
     async set(values: Record<string, unknown>) {
+      await beforeWrite();
       await tick();
       Object.entries(values).forEach(([key, value]) =>
         this.items.set(key, clone(value)),
@@ -390,6 +392,46 @@ describe('rebuildSparkHistory', () => {
       { transactionHash: txid(1), value: '500' },
     ]);
   });
+
+  it.each([false, true])(
+    'reconciles a replacement scan while the old tab is writing (empty %s)',
+    async empty => {
+      vi.resetModules();
+      const other = await import('../updateAndSync/rebuildSparkHistory');
+      const db = new IndexedDBHelper();
+      const scan = async (revision: string) => {
+        await db.saveData(DB_DATA_KEYS.sparkSync, {
+          revision,
+          pendingScan: false,
+        });
+        return { ...sparkOptions, revision };
+      };
+      let replacement: Promise<boolean> | undefined;
+      beforeWrite.mockImplementationOnce(async () => {
+        const lock = vi.spyOn(navigator.locks, 'request');
+        try {
+          replacement = other.rebuildSparkHistory({
+            coins: empty ? [] : [makeCoin(500, txid(3))],
+            network,
+            history: await scan('new'),
+          });
+          // Let the new tab finish or queue behind the old writer.
+          await Promise.race([
+            replacement,
+            vi.waitFor(() => expect(lock).toHaveBeenCalled()),
+          ]);
+        } finally {
+          lock.mockRestore();
+        }
+      });
+      await rebuildSparkHistory({ coins, network, history: await scan('old') });
+      expect(replacement).toBeDefined();
+      await replacement;
+      expect((await getRows()).map(row => row.transactionHash)).toEqual(
+        empty ? [] : [txid(3)],
+      );
+    },
+  );
 
   it('discards details when another tab corrects a receipt and detaches a spend during lookup', async () => {
     await rebuildSparkHistory({ coins, network });
