@@ -35,11 +35,14 @@ export const useSynchronizeSparkState = (
       let needsScan = true;
       let worker: Worker | undefined;
       let walletId: string;
+      let resetId: string | undefined;
       let ownedAddresses = new Set<string>();
 
       const scanCoins = async () => {
-        const { key, walletId: id } = await loadSparkWallet(controller.signal);
-        walletId = id;
+        const wallet = await loadSparkWallet(controller.signal);
+        const { key } = wallet;
+        walletId = wallet.walletId;
+        resetId = wallet.resetId;
         if (controller.signal.aborted) return;
         if (!ownedAddresses.has(walletId)) {
           ownedAddresses = await getSparkAddresses(key);
@@ -61,7 +64,7 @@ export const useSynchronizeSparkState = (
             };
             scanner.onerror = reject;
             scanner.onmessageerror = reject;
-            scanner.postMessage({ seed, walletId }, [seed.buffer]);
+            scanner.postMessage({ seed, walletId, resetId }, [seed.buffer]);
           });
         } finally {
           scanner.terminate();
@@ -82,7 +85,7 @@ export const useSynchronizeSparkState = (
           }
 
           // Spends can confirm without a new set being downloaded.
-          const coins = await markCoinsAsUsed(walletId);
+          const coins = await markCoinsAsUsed(walletId, resetId);
           if (controller.signal.aborted) return;
           await onBalanceCalculated?.();
           if (controller.signal.aborted) return;

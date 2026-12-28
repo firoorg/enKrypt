@@ -137,15 +137,22 @@ export class IndexedDBHelper {
     });
   }
 
-  async saveData<T>(key: string, data: T, walletId?: string): Promise<void> {
+  async saveData<T>(
+    key: string,
+    data: T,
+    walletId?: string,
+    resetId?: string,
+  ): Promise<void> {
     if (!this.db) await this.waitInit();
     return new Promise((resolve, reject) => {
       const store = this.getObjectStore('readwrite');
-      // A delayed scan must never restore private rows after reset.
+      // Reset invalidates old scans even if the same wallet is restored.
       if (walletId) {
+        const reset = store.get(DB_DATA_KEYS.resetId);
         const request = store.get(DB_DATA_KEYS.walletId);
         request.onsuccess = () => {
-          if (request.result !== walletId) store.transaction.abort();
+          if (request.result !== walletId || reset.result !== resetId)
+            store.transaction.abort();
           else store.put(data, key);
         };
       } else {

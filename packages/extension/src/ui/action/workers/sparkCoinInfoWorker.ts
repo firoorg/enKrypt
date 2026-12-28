@@ -18,6 +18,7 @@ const db = new IndexedDBHelper();
 
 async function fetchAllCoinInfos(
   walletId: string,
+  resetId: string | undefined,
   allSets: AnonymitySetModel[],
   start: number,
   fullViewKeyObj: number,
@@ -64,18 +65,28 @@ async function fetchAllCoinInfos(
       ...keepSpentFlags(saved, scanned),
     ]),
   );
-  await db.saveData(DB_DATA_KEYS.myCoins, Array.from(coins), walletId);
+  await db.saveData(DB_DATA_KEYS.myCoins, Array.from(coins), walletId, resetId);
 }
 
 addEventListener(
   'message',
-  async (event: MessageEvent<{ seed?: Uint8Array; walletId: string }>) => {
+  async (
+    event: MessageEvent<{
+      seed?: Uint8Array;
+      walletId: string;
+      resetId?: string;
+    }>,
+  ) => {
     try {
       // The worker receives the derived Spark key from the page.
       const seed = event.data?.seed;
       if (!seed?.length || !event.data.walletId)
         throw new FiroSecretsRequiredError();
-      await synchronizeCoins(Buffer.from(seed), event.data.walletId);
+      await synchronizeCoins(
+        Buffer.from(seed),
+        event.data.walletId,
+        event.data.resetId,
+      );
       postMessage({});
     } catch (error) {
       postMessage({
@@ -85,7 +96,11 @@ addEventListener(
   },
 );
 
-async function synchronizeCoins(seed: Buffer, walletId: string) {
+async function synchronizeCoins(
+  seed: Buffer,
+  walletId: string,
+  resetId?: string,
+) {
   const Module = await wasmInstance.getInstance();
 
   const spendKeyObj = await getSpendKeyObj(Module, seed);
@@ -114,6 +129,7 @@ async function synchronizeCoins(seed: Buffer, walletId: string) {
         : 0;
     await fetchAllCoinInfos(
       walletId,
+      resetId,
       allSets,
       start,
       fullViewKeyObj,
@@ -124,6 +140,7 @@ async function synchronizeCoins(seed: Buffer, walletId: string) {
       DB_DATA_KEYS.lastCheckedSetIndex,
       allSets.length - 1,
       walletId,
+      resetId,
     );
   } finally {
     if (incomingViewKeyObj)

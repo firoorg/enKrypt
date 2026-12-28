@@ -21,7 +21,7 @@ export const loadSparkWallet = async (signal?: AbortSignal) => {
   const walletId = await getSparkWalletId(key);
   await db.activateSparkWallet(walletId, resetId, signal);
   currentAddress = walletId;
-  return { key, walletId };
+  return { key, walletId, resetId };
 };
 
 export const activateSparkWallet = async (): Promise<string> => {

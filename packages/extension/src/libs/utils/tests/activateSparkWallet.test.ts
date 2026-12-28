@@ -28,7 +28,8 @@ it('rejects activation across reset, including first use in another tab', async 
 
   vi.mocked(getSparkState).mockResolvedValue({ defaultAddress: 'new' });
   expect(await activateSparkWallet()).toBe('new');
-  await db.saveData(DB_DATA_KEYS.myCoins, ['new-coin'], 'new');
+  const { resetId } = await loadSparkWallet();
+  await db.saveData(DB_DATA_KEYS.myCoins, ['new-coin'], 'new', resetId);
   await loadSparkWallet();
   expect(await db.readData(DB_DATA_KEYS.myCoins)).toEqual(['new-coin']);
 });
@@ -42,4 +43,21 @@ it('does not replace the active wallet after scan cancellation', async () => {
   const before = await db.readData(DB_DATA_KEYS.walletId);
   await expect(loadSparkWallet(controller.signal)).rejects.toThrow(/cancelled/);
   expect(await db.readData(DB_DATA_KEYS.walletId)).toEqual(before);
+});
+
+it('rejects writes from before a reset even when restoring the same wallet', async () => {
+  vi.mocked(getSparkState).mockResolvedValue({ defaultAddress: 'restored' });
+  const previous = await loadSparkWallet();
+  await db.resetDB();
+  const { walletId, resetId } = await loadSparkWallet();
+  await db.saveData(DB_DATA_KEYS.myCoins, ['new'], walletId, resetId);
+  await expect(
+    db.saveData(
+      DB_DATA_KEYS.myCoins,
+      ['stale'],
+      previous.walletId,
+      previous.resetId,
+    ),
+  ).rejects.toThrow(/wallet changed/);
+  expect(await db.readData(DB_DATA_KEYS.myCoins)).toEqual(['new']);
 });
