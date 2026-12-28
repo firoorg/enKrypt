@@ -81,11 +81,11 @@ const method: MiddlewareFunction = async function (
             windowPromise
               .getResponse(
                 this.getUIPath(this.UIRoutes.dotAccounts.path),
-                JSON.stringify(payload),
+                JSON.stringify(_payload),
               )
               .then(({ error }) => {
-                if (error) res(error);
-                else getAccounts().then(acc => res(null, acc));
+                if (error) _res(error);
+                else getAccounts().then(acc => _res(null, acc));
               })
               .finally(handleRemainingPromises);
           }
