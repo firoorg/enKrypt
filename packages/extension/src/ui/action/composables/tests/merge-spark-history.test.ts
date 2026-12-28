@@ -109,6 +109,22 @@ describe('useMergeSparkHistory', () => {
     expect(replaceActivity).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])(
+    'removes a detached private row only (private %s)',
+    async isPrivate => {
+      const { version, replaceActivity, activitySources } = setup(
+        shownRow,
+        isPrivate,
+      );
+      getAllActivities.mockResolvedValue([]);
+      version.value++;
+      await settle();
+      if (isPrivate) expect(replaceActivity).toHaveBeenCalledWith(0);
+      else expect(replaceActivity).not.toHaveBeenCalled();
+      expect(activitySources.has('tx')).toBe(false);
+    },
+  );
+
   it('leaves a shown row alone when nothing changed', async () => {
     const { version, replaceActivity } = setup();
     getAllActivities.mockResolvedValue([{ ...shownRow }]);

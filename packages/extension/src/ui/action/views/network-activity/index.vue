@@ -424,7 +424,11 @@ const { isSparkActivity, startActivityLoad, finishActivityLoad } =
     sparkHistoryVersion: () => props.sparkHistoryVersion,
     getShownActivities: () => activities.value,
     replaceActivity: (index, activity) => {
-      activities.value[index] = activity;
+      if (activity) activities.value[index] = activity;
+      else {
+        activities.value.splice(index, 1);
+        isNoActivity.value = !activities.value.length;
+      }
       forceUpdateVal.value++;
     },
     addActivities: added => {

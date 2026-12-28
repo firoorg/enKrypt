@@ -193,7 +193,7 @@ const runRebuild = async (
   options: ActivityOptions,
 ): Promise<boolean> => {
   const entries = classifySparkHistory(coins);
-  if (!entries.length) return true;
+  if (coins.length && !entries.length) return true;
 
   const [saved, signatures] = await Promise.all([
     sparkHistoryState.getAllActivities(options),
@@ -216,7 +216,18 @@ const runRebuild = async (
         (fetchDetails && !savedRow.timestamp))
     );
   });
-  if (!changed.length) return true;
+  // A completed scan replaces chain-derived history. Loading optional details
+  // can use an older snapshot and must never delete newer records.
+  const detached = new Set<string>();
+  if (!fetchDetails) {
+    for (const hash of Object.keys(signatures)) detached.add(hash);
+    for (const row of saved) {
+      if (row.status === ActivityStatus.success && row.transactionHash)
+        detached.add(row.transactionHash);
+    }
+    for (const entry of entries) detached.delete(entry.txid);
+  }
+  if (!changed.length && !detached.size) return true;
 
   // Fetching even just the transaction IDs links private sends and receipts.
   // Only the explicit history detail action may make these requests.
@@ -232,11 +243,12 @@ const runRebuild = async (
     rows.push(buildSparkActivity(entry, tx, network, sparkAddress));
     newSignatures[entry.txid] = getEntrySignature(entry);
   });
-  if (rows.length) {
+  if (rows.length || detached.size) {
     await sparkHistoryState.upsertSyncedActivities(
       rows,
       newSignatures,
       options,
+      detached,
     );
   }
   return rows.length === changed.length;

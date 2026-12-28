@@ -16,7 +16,7 @@ type MergeSparkHistoryOptions = {
     Activity,
     'transactionHash' | 'status' | 'value' | 'type' | 'isIncoming' | 'to'
   >[];
-  replaceActivity: (index: number, activity: Activity) => void;
+  replaceActivity: (index: number, activity?: Activity) => void;
   addActivities: (activities: Activity[]) => void;
   activitySources: Map<string, ActivityOptions>;
 };
@@ -80,6 +80,7 @@ export const useMergeSparkHistory = ({
         added.push(act);
         continue;
       }
+      shownIndexes.delete(act.transactionHash);
       const source = activitySources.get(act.transactionHash);
       const shown = shownActivities[shownIndex];
       const replacesPlaceholder =
@@ -100,6 +101,12 @@ export const useMergeSparkHistory = ({
         activitySources.set(act.transactionHash, sparkOptions);
         replaceActivity(shownIndex, act);
       }
+    }
+    // Remove detached private rows from the bottom so indexes stay valid.
+    for (const [transactionHash, index] of [...shownIndexes].reverse()) {
+      if (!transactionHash || !isSparkActivity({ transactionHash })) continue;
+      activitySources.delete(transactionHash);
+      replaceActivity(index);
     }
     if (!added.length) return;
 

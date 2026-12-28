@@ -16,7 +16,7 @@ export const useSynchronizeSparkState = (
   const isCoinFetchPending = ref(false);
   const isTagFetchPending = ref(false);
   const isSyncFailed = ref(false);
-  const sparkUnusedTxDetails = ref<SyncedSparkCoin[]>([]);
+  const sparkUnusedTxDetails = ref<SyncedSparkCoin[] | null>(null);
 
   watch(
     () => networkRef.value?.name,
@@ -94,7 +94,7 @@ export const useSynchronizeSparkState = (
         isCoinFetchPending.value = false;
         isTagFetchPending.value = false;
         isSyncFailed.value = false;
-        sparkUnusedTxDetails.value = [];
+        sparkUnusedTxDetails.value = null;
       });
     },
     { immediate: true },

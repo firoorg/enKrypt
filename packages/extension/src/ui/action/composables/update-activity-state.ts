@@ -7,7 +7,7 @@ import { rebuildSparkHistory } from '@/libs/utils/updateAndSync/rebuildSparkHist
 
 export const useUpdateActivityState = (
   networkRef: Ref<BaseNetwork>,
-  sparkUnusedTxDetails: Ref<SyncedSparkCoin[]>,
+  sparkUnusedTxDetails: Ref<SyncedSparkCoin[] | null>,
   accountHeaderData: Ref<AccountsHeaderData>,
 ) => {
   // Bumped after each sync so an open activity page shows the new rows
@@ -24,11 +24,7 @@ export const useUpdateActivityState = (
       const network = networkRef.value;
       const selectedAccount = accountHeaderData.value.selectedAccount;
 
-      if (
-        network.name !== NetworkNames.Firo ||
-        !selectedAccount ||
-        !coins.length
-      ) {
+      if (network.name !== NetworkNames.Firo || !selectedAccount || !coins) {
         return;
       }
 

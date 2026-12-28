@@ -350,6 +350,45 @@ describe('rebuildSparkHistory', () => {
     expect(rows).toHaveLength(2);
   });
 
+  it('removes detached receipts and spends, even after an empty scan', async () => {
+    const state = new SparkHistoryState();
+    const pending = {
+      ...buildSparkActivity(findEntry(coins, txid(2)), undefined, network),
+      status: ActivityStatus.pending,
+      transactionHash: txid(3),
+    };
+    await state.addActivities([pending], sparkOptions);
+    await rebuildSparkHistory({ coins, network });
+    expect(await getRows()).toHaveLength(3);
+    const replacement = [makeCoin(100_000, txid(1))];
+    await rebuildSparkHistory({ coins: replacement, network });
+    expect((await getRows()).map(row => row.transactionHash)).not.toContain(
+      txid(2),
+    );
+    await rebuildSparkHistory({ coins: [], network });
+    expect(await getRows()).toEqual([pending]);
+    expect(await state.getSyncedSignatures(sparkOptions)).toEqual({});
+    await rebuildSparkHistory({ coins, network });
+    expect(await getRows()).toHaveLength(3);
+    expect(multiGetTransactionByTxid).not.toHaveBeenCalled();
+  });
+
+  it('keeps the local recipient and rolls back a removed confirmation', async () => {
+    const sent = {
+      ...buildSparkActivity(findEntry(coins, txid(2)), undefined, network),
+      to: 'sm1recipient',
+    };
+    await new SparkHistoryState().addActivities([sent], sparkOptions);
+    await rebuildSparkHistory({ coins: [], network, fetchDetails: true });
+    expect(await getRows()).toEqual([sent]);
+    await rebuildSparkHistory({ coins: [], network });
+    expect(await getRows()).toEqual([
+      { ...sent, status: ActivityStatus.dropped },
+    ]);
+    await rebuildSparkHistory({ coins, network });
+    expect(await getRows()).toContainEqual(sent);
+  });
+
   it('does not fetch again when nothing changed', async () => {
     await rebuildSparkHistory({
       coins,

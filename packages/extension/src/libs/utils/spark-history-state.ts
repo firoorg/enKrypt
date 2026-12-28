@@ -1,7 +1,7 @@
 import BrowserStorage from '@/libs/common/browser-storage';
 import { ActivityOptions } from '@/libs/activity-state/types';
 import { createAsyncLock } from '@/libs/utils/async-mutex';
-import { Activity, ActivityType } from '@/types/activity';
+import { Activity, ActivityStatus, ActivityType } from '@/types/activity';
 import { InternalStorageNamespace } from '@/types/provider';
 import { getSparkHistoryOptions } from './spark-history';
 
@@ -146,12 +146,23 @@ class SparkHistoryState {
     activity: Activity[],
     signatures: Record<string, string>,
     options: ActivityOptions,
+    detached: ReadonlySet<string> = new Set(),
   ): Promise<void> {
     return sparkHistoryWriteLock.run(async () => {
-      const [activities, synced] = await Promise.all([
+      const [saved, synced] = await Promise.all([
         this.getAllActivities(options),
         this.getSyncedSignatures(options),
       ]);
+      // Rows saved by the send page have no sync signature. Preserve those
+      // even if the transaction disappears from the chain.
+      const activities = saved.filter(row => {
+        if (!detached.has(row.transactionHash)) return true;
+        if (row.transactionHash in synced) return false;
+        if (row.status === ActivityStatus.success)
+          row.status = ActivityStatus.dropped;
+        return true;
+      });
+      for (const hash of detached) delete synced[hash];
       const indexByHash = new Map(
         activities.map((act, idx) => [act.transactionHash, idx]),
       );
