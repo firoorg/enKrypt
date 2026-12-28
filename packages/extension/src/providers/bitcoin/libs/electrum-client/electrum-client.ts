@@ -53,7 +53,6 @@ function getRandomHardcodedPeer(): Peer {
 
 export default class FiroElectrum {
   mainClient?: FiroElectrumClient = undefined;
-  wasConnectedAtLeastOnce = false;
 
   async getCoinIDs(coinHashes: string[]) {
     return this.mainClient
@@ -72,34 +71,16 @@ export default class FiroElectrum {
       });
   }
 
-  async connectMain() {
-    try {
-      const peer = getRandomHardcodedPeer();
-      this.mainClient = new FiroElectrumClient(peer.host, 50004, 'wss');
-
-      await this.mainClient.connect('enkrypt', '1.4');
-
-      this.wasConnectedAtLeastOnce = true;
-    } catch (e) {
-      this.mainClient = undefined;
-      console.error('electrum_wallet:connectMain', e);
-      if (!this.mainClient) {
-        console.warn('electrum_wallet:connectMain', 'retry');
-        setTimeout(() => {
-          this.connectMain();
-        }, 5000);
-      }
-    }
+  // The first request opens the socket using the shared reconnect promise.
+  initialize() {
+    if (this.mainClient) return;
+    const peer = getRandomHardcodedPeer();
+    this.mainClient = new FiroElectrumClient(peer.host, 50004, 'wss');
   }
 
-  async disconnect() {
-    try {
-      await this.mainClient?.close();
-
-      this.wasConnectedAtLeastOnce = false;
-    } catch (e) {
-      console.error('electrum_wallet:disconnect', e);
-    }
+  disconnect() {
+    this.mainClient?.close();
+    this.mainClient = undefined;
   }
 
   async getBalanceByAddress(address: string): Promise<any> {

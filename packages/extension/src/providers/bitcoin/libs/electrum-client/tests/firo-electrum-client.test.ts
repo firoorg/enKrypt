@@ -58,6 +58,18 @@ describe('FiroElectrumClient reconnect', () => {
     vi.useRealTimers();
   });
 
+  it('waits until first use and negotiates once for concurrent requests', async () => {
+    const client = new FiroElectrumClient('host', 50004, 'wss');
+    expect(base.socketConnect).not.toHaveBeenCalled();
+    await Promise.all([client.request('a', []), client.request('b', [])]);
+    expect(base.socketConnect).toHaveBeenCalledTimes(1);
+    expect(base.request.mock.calls).toEqual([
+      ['server.version', ['enkrypt', '1.4']],
+      ['a', []],
+      ['b', []],
+    ]);
+  });
+
   it('sends straight through while connected', async () => {
     const client = await connectedClient();
 

@@ -132,6 +132,7 @@ import AddNetwork from './views/add-network/index.vue';
 import ModalNewVersion from './views/modal-new-version/index.vue';
 import ModalRate from './views/modal-rate/index.vue';
 import Settings from './views/settings/index.vue';
+import { firoElectrum } from '@/providers/bitcoin/libs/electrum-client/electrum-client';
 import { useSynchronizeSparkState } from '@action/composables/synchronize-spark-state';
 import ModalUpdates from './views/updates/index.vue';
 import { EnkryptProviderEventMethods, ProviderName } from '@/types/provider';
@@ -422,6 +423,10 @@ const setNetwork = async (network: BaseNetwork) => {
     activeBalances: activeAccounts.map(() => '~'),
     sparkAccount: null,
   };
+
+  if (network.name === NetworkNames.Firo) firoElectrum.initialize();
+  else if (currentNetwork.value.name === NetworkNames.Firo)
+    firoElectrum.disconnect();
 
   currentNetwork.value = network;
   checkAddress(selectedAccount);

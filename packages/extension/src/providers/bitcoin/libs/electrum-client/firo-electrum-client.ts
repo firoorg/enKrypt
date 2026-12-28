@@ -12,8 +12,8 @@ type ElectrumClientInternals = ElectrumClient & {
 const RECONNECT_TIMEOUT_MS = 15_000;
 
 export default class FiroElectrumClient extends ElectrumClient {
-  #clientName?: string;
-  #protocolVersion?: string;
+  #clientName: string | undefined = 'enkrypt';
+  #protocolVersion: string | undefined = '1.4';
   #reconnecting: Promise<void> | null = null;
 
   async connect(
