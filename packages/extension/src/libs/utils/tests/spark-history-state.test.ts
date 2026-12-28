@@ -298,6 +298,23 @@ describe('SparkHistoryState', () => {
       expect(await state.getSyncedSignatures(sparkOptions)).toEqual({});
     });
 
+    it('keeps the recipient when a scan confirms before the broadcast replies', async () => {
+      const state = new SparkHistoryState();
+      await state.upsertSyncedActivities(
+        [synced('send', '7', 0)],
+        { send: 'out:10:3' },
+        sparkOptions,
+      );
+      await state.addActivities(
+        [{ ...makeActivity('send', 1000), to: 'recipient', value: '5' }],
+        sparkOptions,
+      );
+      expect(await state.getAllActivities(sparkOptions)).toMatchObject([
+        { to: 'recipient', value: '5', status: 'success' },
+      ]);
+      expect(await state.getSyncedSignatures(sparkOptions)).toEqual({});
+    });
+
     it('replaces an entry made by the old sync', async () => {
       const state = new SparkHistoryState();
       await state.addActivities(

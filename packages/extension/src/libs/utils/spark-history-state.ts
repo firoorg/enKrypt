@@ -71,7 +71,11 @@ class SparkHistoryState {
     options: SparkHistoryOptions,
   ): Promise<void> {
     return writeHistory(options, async () => {
-      const activities = await this.getAllActivities(options);
+      const [activities, synced] = await Promise.all([
+        this.getAllActivities(options),
+        this.getSyncedSignatures(options),
+      ]);
+      let signaturesChanged = false;
       // A sync later reports the same tx with less detail ("Hidden" address,
       // coin value); keep what the send page saved and take only the status.
       const newActivities = activity.filter(newAct => {
@@ -79,6 +83,15 @@ class SparkHistoryState {
         const existing = activities.find(
           act => act.transactionHash === newAct.transactionHash,
         );
+        // The scan may have confirmed before the broadcast reply arrived.
+        // Keep its status but replace the reconstructed payment details.
+        if (newAct.transactionHash in synced) {
+          delete synced[newAct.transactionHash];
+          signaturesChanged = true;
+          if (!existing) return true;
+          Object.assign(existing, newAct, { status: existing.status });
+          return false;
+        }
         if (!existing) return true;
         existing.status = newAct.status;
         return false;
@@ -87,6 +100,11 @@ class SparkHistoryState {
         recentActivities(activities.concat(newActivities)),
         options,
       );
+      if (signaturesChanged) {
+        await this.#storage.set(this.#getSyncedId(options), {
+          [SYNCED_STORAGE_KEY]: synced,
+        });
+      }
     });
   }
 
