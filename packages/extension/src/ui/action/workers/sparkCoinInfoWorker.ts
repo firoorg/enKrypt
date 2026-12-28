@@ -1,7 +1,4 @@
-import {
-  getSparkCoinInfo,
-  SparkCoinValue,
-} from '@/libs/spark-handler/getSparkCoinInfo';
+import { getSparkCoinInfo } from '@/libs/spark-handler/getSparkCoinInfo';
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 import { wasmWorkerInstance } from '@/libs/utils/wasm-worker-loader';
 import {
@@ -19,89 +16,66 @@ import { FiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/e
 
 const db = new IndexedDBHelper();
 
-export interface CheckedCoinData {
-  coin: SparkCoinValue;
-  setId: number;
-  tag: string;
-  setHash: string;
-  isUsed: boolean;
-}
-
 async function fetchAllCoinInfos(
   allSets: AnonymitySetModel[],
-  lastSetId: number,
+  start: number,
   fullViewKeyObj: number,
   incomingViewKeyObj: number,
   Module: WasmModule,
 ) {
-  try {
-    const allPromises: Promise<any>[] = [];
-    const finalResult: CheckedCoinData[] = [];
-
-    const slicedSets = allSets.slice(lastSetId);
-
-    console.debug({ slicedSets, lastSetId, allSets });
-
-    slicedSets.forEach((set, index) => {
-      set.coins.forEach(coin => {
-        const promise = getSparkCoinInfo({
+  const scanned: MyCoinModel[] = [];
+  for (const [index, set] of allSets.entries()) {
+    if (index < start) continue;
+    for (const coin of set.coins) {
+      try {
+        const info = await getSparkCoinInfo({
           coin,
           fullViewKeyObj,
           incomingViewKeyObj,
           wasmModule: Module,
-        }).then(async res => {
-          finalResult.push({
-            coin: res,
-            setId: lastSetId + index + 1,
-            tag: res.tag,
-            setHash: set.setHash,
-            isUsed: res.isUsed,
-          });
-          return res;
         });
-
-        allPromises.push(promise);
-      });
-    });
-
-    await Promise.allSettled(allPromises);
-    const myCoins = finalResult
-      .sort((a, b) => a.setId - b.setId)
-      .map(coinData => ({
-        coin: coinData.coin.originalCoin,
-        setId: coinData.setId,
-        value: coinData.coin.value,
-        tag: coinData.tag,
-        setHash: coinData.setHash,
-        isUsed: coinData.isUsed,
-      }));
-
-    const savedMyCoins =
-      (await db.readData<MyCoinModel[]>(DB_DATA_KEYS.myCoins)) || [];
-
-    const dedupedMyCoinsSet = removeDuplicates(
-      new Set([...savedMyCoins, ...keepSpentFlags(savedMyCoins, myCoins)]),
-    );
-
-    await db.saveData(DB_DATA_KEYS.myCoins, Array.from(dedupedMyCoinsSet));
-
-    return Array.from(new Set([...savedMyCoins, ...myCoins]));
-  } catch (err) {
-    console.error(err);
-    return [];
+        scanned.push({
+          coin: info.originalCoin,
+          setId: index + 1,
+          value: info.value,
+          tag: info.tag,
+          setHash: set.setHash,
+          isUsed: info.isUsed,
+        });
+      } catch (error) {
+        // Metadata is only available for coins belonging to this wallet.
+        if (
+          error instanceof Error &&
+          error.message === 'FAILED_TO_GET_METADATA'
+        )
+          continue;
+        throw error;
+      }
+    }
   }
+
+  const saved = (await db.readData<MyCoinModel[]>(DB_DATA_KEYS.myCoins)) ?? [];
+  // Set IDs are one-based. Replace all rescanned sets, including any
+  // orphaned outputs, while keeping spent flags for coins still present.
+  const coins = removeDuplicates(
+    new Set([
+      ...saved.filter(coin => coin.setId <= start),
+      ...keepSpentFlags(saved, scanned),
+    ]),
+  );
+  await db.saveData(DB_DATA_KEYS.myCoins, Array.from(coins));
 }
 
 addEventListener(
   'message',
   async (event: MessageEvent<{ seed?: Uint8Array }>) => {
     try {
-      // The page passes the seed in: a worker cannot reach the secret storage.
+      // The worker receives the derived Spark key from the page.
       const seed = event.data?.seed;
       if (!seed?.length) throw new FiroSecretsRequiredError();
       await synchronizeCoins(Buffer.from(seed));
+      postMessage({});
     } catch (error) {
-      console.error('sparkCoinInfoWorker failed:', error);
       postMessage({
         error: error instanceof Error ? error.message : String(error),
       });
@@ -118,40 +92,42 @@ async function synchronizeCoins(seed: Buffer) {
     throw new Error('Failed to create spendKeyObj');
   }
 
-  const incomingViewKey = await getIncomingViewKey(Module, spendKeyObj);
+  let incomingViewKeyObj = 0;
+  let fullViewKeyObj = 0;
+  try {
+    ({ incomingViewKeyObj, fullViewKeyObj } = await getIncomingViewKey(
+      Module,
+      spendKeyObj,
+    ));
+    if (!incomingViewKeyObj || !fullViewKeyObj) {
+      throw new Error('Failed to create Spark view keys');
+    }
 
-  if (!incomingViewKey) {
-    throw new Error('Failed to create IncomingViewKey');
+    const allSets = await getSetsFromDb();
+    if (!allSets.length) throw new Error('Missing Spark anonymity sets');
+    const cursor = await db.readData<number>(DB_DATA_KEYS.lastCheckedSetIndex);
+    const start =
+      Number.isInteger(cursor) && cursor >= 0 && cursor < allSets.length
+        ? cursor
+        : 0;
+    await fetchAllCoinInfos(
+      allSets,
+      start,
+      fullViewKeyObj,
+      incomingViewKeyObj,
+      Module,
+    );
+    await db.saveData(DB_DATA_KEYS.lastCheckedSetIndex, allSets.length - 1);
+  } finally {
+    if (incomingViewKeyObj)
+      Module.ccall(
+        'js_freeIncomingViewKey',
+        null,
+        ['number'],
+        [incomingViewKeyObj],
+      );
+    if (fullViewKeyObj)
+      Module.ccall('js_freeFullViewKey', null, ['number'], [fullViewKeyObj]);
+    Module.ccall('js_freeSpendKey', null, ['number'], [spendKeyObj]);
   }
-
-  const { incomingViewKeyObj, fullViewKeyObj } = incomingViewKey;
-
-  if (!incomingViewKeyObj || incomingViewKeyObj === 0 || fullViewKeyObj === 0) {
-    throw new Error('Failed to create IncomingViewKey and fullViewKeyObj');
-  }
-
-  const allSets = await getSetsFromDb();
-
-  const lastCheckedSetIndex =
-    (await db.readData<string>(DB_DATA_KEYS.lastCheckedSetIndex)) ?? 0;
-
-  const result = await fetchAllCoinInfos(
-    allSets,
-    Number(lastCheckedSetIndex || 0),
-    fullViewKeyObj,
-    incomingViewKeyObj,
-    Module,
-  );
-
-  await db.saveData(DB_DATA_KEYS.lastCheckedSetIndex, allSets.length - 1);
-
-  Module.ccall(
-    'js_freeIncomingViewKey',
-    null,
-    ['number'],
-    [incomingViewKeyObj],
-  );
-  Module.ccall('js_freeFullViewKey', null, ['number'], [fullViewKeyObj]);
-
-  postMessage(result);
 }
