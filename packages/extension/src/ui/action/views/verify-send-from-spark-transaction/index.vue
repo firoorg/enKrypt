@@ -126,7 +126,8 @@ import { VerifyTransactionParams } from '@/providers/bitcoin/ui/types';
 import {
   sendFromSparkAddress,
   sparkSendLock,
-  SendFromSparkAddressResult,
+  isCurrentSparkSpend,
+  PreparedSparkSpend,
   SparkSpendProgress,
 } from '@/libs/spark-handler';
 import { markCoinsAsPendingSpent } from '@/libs/utils/updateAndSync/markCoinsAsPendingSpent';
@@ -137,7 +138,7 @@ import FiroAPI from '@/providers/bitcoin/libs/api-firo';
 import { isFiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/errors';
 import { hasSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
 import SparkUnlockDialog from './components/spark-unlock-dialog.vue';
-import { getActiveSparkHistoryOptions } from '@/libs/utils/spark-history';
+import { getSparkHistoryOptions } from '@/libs/utils/spark-history';
 
 const emits = defineEmits<{
   (e: 'update:spark-state-changed', network: BaseNetwork): void;
@@ -159,7 +160,7 @@ const verifyScrollRef = ref<ComponentPublicInstance<HTMLElement>>();
 const isWindowPopup = ref(false);
 const errorMsg = ref('');
 const isBuilding = ref(true);
-const builtTx = ref<SendFromSparkAddressResult | null>(null);
+const builtTx = ref<PreparedSparkSpend | null>(null);
 const buildProgress = ref<SparkSpendProgress | null>(null);
 const proveStartedAt = ref(0);
 const now = ref(Date.now());
@@ -270,12 +271,7 @@ const startBuild = async () => {
     askForPassword(startBuild);
     return;
   }
-  await buildTx();
-};
 
-/** Builds the spend once so the fee can be shown before the user confirms.
- * Returns false when it failed (the error is already on screen). */
-const buildTx = async (): Promise<boolean> => {
   isBuilding.value = true;
   errorMsg.value = '';
   builtTx.value = null;
@@ -295,16 +291,14 @@ const buildTx = async (): Promise<boolean> => {
         },
       );
     });
-    return true;
   } catch (error) {
-    if (buildAbort.signal.aborted) return false;
+    if (buildAbort.signal.aborted) return;
     if (isFiroSecretsRequiredError(error)) {
       askForPassword(startBuild);
     } else {
       errorMsg.value = getErrorMessage(error);
       console.error('ERROR', error);
     }
-    return false;
   } finally {
     clearInterval(nowTimer);
     isBuilding.value = false;
@@ -332,15 +326,10 @@ const close = () => {
 };
 
 const sendAction = async () => {
-  if (isProcessing.value || broadcastPending.value) return;
+  const built = builtTx.value;
+  if (isProcessing.value || broadcastPending.value || !built) return;
   try {
     isProcessing.value = true;
-    // The secret needed for coin sync may have expired during a long build.
-    if (!(await hasSparkSpendKey())) {
-      isProcessing.value = false;
-      askForPassword(sendAction);
-      return;
-    }
     errorMsg.value = '';
     trackSendEvents(SendEventType.SendApprove, {
       network: network.value.name,
@@ -365,20 +354,13 @@ const sendAction = async () => {
     };
 
     const activityState = new SparkHistoryState();
-    const sparkOptions = await getActiveSparkHistoryOptions(network.value.name);
+    const sparkOptions = getSparkHistoryOptions(
+      network.value.name,
+      built.walletId,
+    );
 
     const api = (await network.value.api()) as unknown as FiroAPI;
 
-    // The spend pins its cover sets by block hash, so it stays valid while
-    // the user reads the screen; only build when there is no tx yet.
-    if (!builtTx.value) {
-      if (!(await buildTx())) {
-        isProcessing.value = false;
-        return;
-      }
-    }
-    const built = builtTx.value;
-    if (!built) throw new Error('Transaction data is undefined');
     // A self-send only debits the fee, matching reconstructed Spark history.
     txActivity.value = String(
       txData.fromAddress === txData.toAddress
@@ -387,6 +369,10 @@ const sendAction = async () => {
     );
 
     await sparkSendLock.run(async () => {
+      if (!(await isCurrentSparkSpend(built))) {
+        builtTx.value = null;
+        throw new Error('Wallet changed. Go back and prepare the payment again.');
+      }
       const { hex: rawTx, selectedTags } = built;
 
       let txid: string;
