@@ -423,7 +423,11 @@ const networkUpdates = createAsyncLock();
 let networkRequestId = 0;
 const setNetwork = async (network: BaseNetwork) => {
   const request = ++networkRequestId;
-  const isCurrent = () => request === networkRequestId && !manuallyLocked.value;
+  const isCurrent = () =>
+    request === networkRequestId &&
+    !manuallyLocked.value &&
+    !resettingWallet.value &&
+    !walletCleared.value;
   trackNetwork(NetworkChangeEvents.NetworkChangePopup, {
     provider: network.provider,
     network: network.name,
@@ -583,6 +587,8 @@ const checkAddress = async (activeAccount: EnkryptAccount) => {
     request !== addressRequestId ||
     networkRequest !== networkRequestId ||
     manuallyLocked.value ||
+    resettingWallet.value ||
+    walletCleared.value ||
     currentNetwork.value !== network ||
     accountHeaderData.value.selectedAccount?.address !== activeAccount.address
   )
@@ -610,6 +616,8 @@ const onSelectedAddressChanged = async (newAccount: EnkryptAccount) => {
     request === addressRequestId &&
     networkRequest === networkRequestId &&
     !manuallyLocked.value &&
+    !resettingWallet.value &&
+    !walletCleared.value &&
     network === currentNetwork.value &&
     accountHeaderData.value.selectedAccount?.address === newAccount.address;
   accountHeaderData.value.sparkAccount = null;
