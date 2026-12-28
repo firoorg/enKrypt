@@ -1,7 +1,8 @@
 import { BitcoinNetworkInfo, HaskoinUnspentType } from '../types';
 import { address as BTCAddress } from 'bitcoinjs-lib';
-import { GasPriceTypes } from '@/providers/common/types';
-import { fromBase } from '@enkryptcom/utils';
+import { type BNType, GasPriceTypes } from '@/providers/common/types';
+import { toBN } from 'web3-utils';
+import { fromBase, toBase } from '@enkryptcom/utils';
 import BigNumber from 'bignumber.js';
 import { BitcoinNetwork } from '../types/bitcoin-network';
 import { BTCTxInfo } from '../ui/types';
@@ -71,6 +72,13 @@ const getTxInfo = (
   }
   return txInfo;
 };
+
+export const isDustChange = (
+  change: BNType,
+  network: Pick<BitcoinNetwork, 'dust' | 'decimals'>,
+) =>
+  change.gtn(0) &&
+  change.lt(toBN(toBase(network.dust.toString(), network.decimals)));
 
 const getGasCostValues = async (
   network: BitcoinNetwork,
