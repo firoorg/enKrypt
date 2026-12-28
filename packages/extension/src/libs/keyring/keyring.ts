@@ -2,6 +2,7 @@ import { InternalStorageNamespace } from '@/types/provider';
 import KeyRing from '@enkryptcom/keyring';
 import {
   EnkryptAccount,
+  Errors,
   HWWalletAdd,
   KeyPairAdd,
   KeyRecordAdd,
@@ -11,8 +12,12 @@ import {
   WalletType,
 } from '@enkryptcom/types';
 import BrowserStorage from '../common/browser-storage';
+
+const WALLET_LOCK = 'enkrypt-wallet';
+
 export class KeyRingBase {
   #keyring: KeyRing;
+  #lockVersion = 0;
   constructor() {
     const browserStorage = new BrowserStorage(InternalStorageNamespace.keyring);
     this.#keyring = new KeyRing(browserStorage);
@@ -32,15 +37,23 @@ export class KeyRingBase {
     this.lock();
     const { lockBackgroundKeyring } =
       await import('../messenger/internal-messenger');
-    await lockBackgroundKeyring();
-    // Keep the wallet available for retry until its private caches are gone.
-    const { IndexedDBHelper } = await import('@action/db/indexedDB');
-    await new IndexedDBHelper().resetDB();
-    const remaining = Object.values(InternalStorageNamespace).filter(
-      name => name !== InternalStorageNamespace.keyring,
-    );
-    await Promise.all(remaining.map(name => new BrowserStorage(name).clear()));
-    await new BrowserStorage(InternalStorageNamespace.keyring).clear();
+    // Queue deletion before signalling the background on the next microtask.
+    // This cancels an ongoing unlock and keeps later unlocks behind deletion.
+    const locked = Promise.resolve().then(lockBackgroundKeyring);
+    const deletion = navigator.locks.request(WALLET_LOCK, async () => {
+      await locked;
+      // Keep the wallet available for retry until its private caches are gone.
+      const { IndexedDBHelper } = await import('@action/db/indexedDB');
+      await new IndexedDBHelper().resetDB();
+      const remaining = Object.values(InternalStorageNamespace).filter(
+        name => name !== InternalStorageNamespace.keyring,
+      );
+      await Promise.all(
+        remaining.map(name => new BrowserStorage(name).clear()),
+      );
+      await new BrowserStorage(InternalStorageNamespace.keyring).clear();
+    });
+    await Promise.all([locked, deletion]);
   }
   getNewAccount(options: {
     basePath: string;
@@ -91,10 +104,17 @@ export class KeyRingBase {
   isLocked(): boolean {
     return this.#keyring.isLocked();
   }
-  unlock(password: string): Promise<void> {
-    return this.#keyring.unlockMnemonic(password);
+  async unlock(password: string): Promise<void> {
+    const version = this.#lockVersion;
+    // Import and restore also authenticate outside the background keyring.
+    await navigator.locks.request(WALLET_LOCK, () => {
+      if (version !== this.#lockVersion)
+        throw new Error(Errors.KeyringErrors.Locked);
+      return this.#keyring.unlockMnemonic(password);
+    });
   }
   lock(): void {
+    this.#lockVersion++;
     return this.#keyring.lock();
   }
   getMnemonic(password: string): Promise<MnemonicWithExtraWord> {
