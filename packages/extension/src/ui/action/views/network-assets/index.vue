@@ -19,7 +19,6 @@
             :network="props.network as BitcoinNetwork"
             :account-info="props.accountInfo"
             :spark-account="props.accountInfo.sparkAccount"
-            @update:spark-state="updateSparkState"
           />
 
           <!-- Banners -->
@@ -141,10 +140,6 @@ const {
   priceChangePercentage,
   sparkline,
 } = accountInfoComposable(toRef(props, 'network'), toRef(props, 'accountInfo'));
-const emits = defineEmits<{
-  (e: 'update:spark-state-changed', network: BaseNetwork): void;
-}>();
-
 const selected: string = route.params.id as string;
 
 const updateAssets = () => {
@@ -169,11 +164,6 @@ const updateAssets = () => {
       });
   }
 };
-const updateSparkState = (network: BaseNetwork) => {
-  updateAssets();
-  emits('update:spark-state-changed', network);
-};
-
 let firoRefreshId = 0;
 
 // Updates the Firo row in place when a balance changes; updateAssets would

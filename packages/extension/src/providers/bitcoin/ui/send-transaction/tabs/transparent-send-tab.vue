@@ -551,6 +551,7 @@ const sendSparkAction = async () => {
           fromAddressName: fromAccountInfo.name,
           gasFee: gasCostValues.value[selectedFee.value],
           gasPriceType: selectedFee.value,
+          isMax: isMaxSelected.value,
           toAddress: addressTo.value,
         }),
         'utf8',

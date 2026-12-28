@@ -33,6 +33,7 @@ export interface VerifyTransactionParams {
   TxInfo: string;
   mnemonic?: string;
   isMax?: boolean;
+  isAnonymize?: boolean;
 }
 
 export interface SignerTransactionOptions {

@@ -1,10 +1,11 @@
 import { BTCRawInfo } from '@/types/activity';
 import { ProviderAPIInterface } from '@/types/provider';
-import { BitcoinNetworkInfo, FiroTxType } from '../types';
+import { BitcoinNetworkInfo, FiroTxType, FiroUnspentType } from '../types';
 import { getAddress as getBitcoinAddress } from '../types/bitcoin-network';
 import { BaseFiroWallet } from './firo-wallet/base-firo-wallet';
 import { UnspentTxOutputModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
-import { ECPairInterface } from 'ecpair';
+import { address, type SignerAsync } from 'bitcoinjs-lib';
+import type { EnkryptAccount } from '@enkryptcom/types';
 import { Transaction as FTransaction } from 'bitcoinjs-lib-firo';
 import { validateFiroInputs } from './validate-firo-inputs';
 import { isAlreadyBroadcastError } from './firo-broadcast-errors';
@@ -13,7 +14,6 @@ class API implements ProviderAPIInterface {
   node: string;
   networkInfo: BitcoinNetworkInfo;
   #wallet: BaseFiroWallet;
-  #balancePromise: Promise<string> | null = null;
 
   constructor(node: string, networkInfo: BitcoinNetworkInfo) {
     this.node = node;
@@ -26,7 +26,13 @@ class API implements ProviderAPIInterface {
   }
 
   private getAddress(pubkey: string) {
-    return getBitcoinAddress(pubkey, this.networkInfo);
+    const value = getBitcoinAddress(pubkey, this.networkInfo);
+    if (
+      address.fromBase58Check(value).version !== this.networkInfo.pubKeyHash
+    ) {
+      throw new Error('Invalid Firo account address');
+    }
+    return value;
   }
 
   async init(): Promise<void> {}
@@ -73,68 +79,30 @@ class API implements ProviderAPIInterface {
       .catch(() => null);
   }
 
-  async getBalance(): Promise<string> {
-    if (this.#balancePromise) return this.#balancePromise;
-    // Balance only needs UTXO amounts, not raw transactions, so it can
-    // sum straight from the bulk UTXO endpoint (falling back to electrum).
-    this.#balancePromise = this.#wallet
-      .getTransactionsAddresses()
-      .then(async addresses => {
-        const balance = await this.getAddressBalance(addresses);
-        if (balance !== null) return balance;
-        return (await this.#wallet.getPublicBalance()).toString();
-      })
-      .catch(err => {
-        console.error('Firo getBalance failed:', err);
-        return '0';
-      })
-      .finally(() => {
-        this.#balancePromise = null;
-      });
-    return this.#balancePromise;
-  }
-
-  /** Fetches UTXOs for all addresses in a single bulk HTTP request
-   * (the insight API only exposes per-address balance, not bulk balance). */
-  async #fetchBulkUtxos(addresses: string[]): Promise<
-    {
-      address: string;
-      txid: string;
-      vout: number;
-      scriptPubKey: string;
-      amount: number;
-      satoshis: number;
-      height?: number;
-      confirmations: number;
-    }[]
-  > {
-    if (!addresses.length) return [];
-    const res = await fetch(
-      `${this.node}/insight-api-zcoin/addrs/${addresses.join(',')}/utxo`,
-    );
-    const utxos = await res.json();
-    if (!Array.isArray(utxos)) throw new Error('Invalid bulk UTXO response');
-    return utxos;
-  }
-
-  async getAddressBalance(addresses: string[]): Promise<string | null> {
+  async getBalance(pubkey: string): Promise<string> {
     try {
-      const utxos = await this.#fetchBulkUtxos(addresses);
-      const balanceSat = utxos.reduce((sum, utxo) => {
-        if (utxo.confirmations > 0) return sum + utxo.satoshis;
-        return sum;
-      }, 0);
-      return balanceSat.toString();
+      const address = this.getAddress(pubkey);
+      const utxos = await this.#fetchUtxos(address).catch(() =>
+        this.#wallet.getOnlySpendableUtxos(address, false),
+      );
+      return utxos.reduce((sum, u) => sum + u.satoshis, 0).toString();
     } catch {
-      return null;
+      return '0';
     }
   }
 
-  async #getUTXOsViaHTTP(): Promise<UnspentTxOutputModel[]> {
-    const addresses = await this.#wallet.getTransactionsAddresses();
-    const utxos = (await this.#fetchBulkUtxos(addresses)).filter(
-      u => u.confirmations > 0,
+  async #fetchUtxos(address: string): Promise<FiroUnspentType[]> {
+    const res = await fetch(
+      `${this.node}/insight-api-zcoin/addrs/${address}/utxo`,
     );
+    const utxos = await res.json();
+    if (!res.ok || !Array.isArray(utxos))
+      throw new Error('Invalid UTXO response');
+    return utxos.filter(u => u.address === address && u.confirmations > 0);
+  }
+
+  async #getUTXOsViaHTTP(address: string): Promise<UnspentTxOutputModel[]> {
+    const utxos = await this.#fetchUtxos(address);
     if (!utxos.length) return [];
 
     const uniqueTxids = [...new Set(utxos.map(u => u.txid))];
@@ -244,34 +212,31 @@ class API implements ProviderAPIInterface {
     return { txid };
   }
 
-  async getSpendableUtxosWithKeyPairs(): Promise<{
-    spendableUtxos: (UnspentTxOutputModel & { keyPair: ECPairInterface })[];
-    addressKeyPairs: Record<string, ECPairInterface>;
+  async getSpendableUtxosWithKeyPairs(account: EnkryptAccount): Promise<{
+    spendableUtxos: UnspentTxOutputModel[];
+    addressKeyPairs: Record<string, SignerAsync>;
   }> {
-    const addresses = await this.#wallet.getTransactionsAddresses();
-    const [utxos, addressKeyPairs] = await Promise.all([
-      this.getUTXOs(''),
-      this.#wallet.getAddressKeyPairMapping(addresses),
-    ]);
-
-    const spendableUtxos = utxos.map(utxo => ({
-      ...utxo,
-      keyPair: addressKeyPairs[utxo.address],
-    }));
-
-    return { spendableUtxos, addressKeyPairs };
+    const address = this.getAddress(account.address);
+    const spendableUtxos = await this.getUTXOs(address);
+    // Only the extension UI has access to the internal signing bridge.
+    const { PSBTSigner } = await import('./psbt-signer');
+    return {
+      spendableUtxos,
+      addressKeyPairs: { [address]: PSBTSigner(account, this) },
+    };
   }
 
-  async getUTXOs(): Promise<UnspentTxOutputModel[]> {
+  async getUTXOs(pubkey: string): Promise<UnspentTxOutputModel[]> {
+    const address = this.getAddress(pubkey);
     let spendableUtxos: UnspentTxOutputModel[];
     try {
-      spendableUtxos = await this.#getUTXOsViaHTTP();
+      spendableUtxos = await this.#getUTXOsViaHTTP(address);
     } catch (err) {
       console.error(
         'Firo getUTXOs via HTTP failed, falling back to electrum:',
         err,
       );
-      spendableUtxos = await this.#wallet.getOnlySpendableUtxos();
+      spendableUtxos = await this.#wallet.getOnlySpendableUtxos(address);
     }
 
     if ((spendableUtxos as any).message || !spendableUtxos.length) return [];

@@ -6,12 +6,11 @@ import type { BIP32Interface } from 'bip32';
 import * as bip32 from 'bip32';
 import * as bip39 from 'bip39';
 import * as bitcoin from 'bitcoinjs-lib';
-import ECPairFactory, { ECPairInterface } from 'ecpair';
+import ECPairFactory from 'ecpair';
 import { PaymentType } from '../../types/bitcoin-network';
 import {
   AnonymitySetMetaModel,
   AnonymitySetModel,
-  UnspentTxOutputModel,
 } from '../electrum-client/abstract-electrum';
 import { firoElectrum } from '../electrum-client/electrum-client';
 import configs from './configs';
@@ -151,115 +150,12 @@ export class BaseFiroWallet {
     return bip39.mnemonicToSeedSync(secret);
   }
 
-  async getAddressKeyPairMapping(
-    addresses: string[],
-  ): Promise<Record<string, ECPairInterface>> {
-    const iterationsLimit = Math.floor(addresses.length / 2);
-    const addressKeyPairs: Record<string, ECPairInterface> = {};
-
-    const { secret } = await this.getStoredSecret();
-
-    const seed = bip39.mnemonicToSeedSync(secret);
-    const root = bip32.fromSeed(seed, this.network);
-
-    let dd = 0;
-    let idx = 0;
-
-    for (let index = 0; index < addresses.length; index++) {
-      const address = addresses[index];
-
-      let dPath = ``;
-
-      if (index >= iterationsLimit) {
-        dd = 1;
-        dPath = `m/44'/136'/0'/${dd}/${idx}`;
-        idx += 1;
-      } else {
-        dPath = `m/44'/136'/0'/${dd}/${index}`;
-      }
-
-      const child = root.derivePath(dPath);
-      const keyPair = ECPair.fromPrivateKey(child.privateKey!, {
-        network: this.network,
-      });
-      const { address: derivedAddress } = bitcoin.payments.p2pkh({
-        pubkey: child.publicKey,
-        network: this.network,
-      });
-
-      if (address !== derivedAddress) {
-        throw new Error(
-          `Firo key derivation mismatch for address ${address}: derived ${derivedAddress}`,
-        );
-      }
-
-      addressKeyPairs[address!] = keyPair;
-    }
-    return addressKeyPairs;
-  }
-
-  async getSpendableUtxos(numAddresses: string[]) {
-    const addressKeyPairMapping =
-      await this.getAddressKeyPairMapping(numAddresses);
-    const allUtxos = [];
-
-    for (let index = 0; index < numAddresses.length; index++) {
-      const address = numAddresses[index] as string;
-      const keyPair = addressKeyPairMapping[address];
-      try {
-        const data =
-          await firoElectrum.getUnspentTransactionsByAddress(address);
-
-        if (data.length > 0) {
-          // Filter for confirmed UTXOs
-          const spendableUtxos = data.filter(utxo => utxo.confirmations > 0);
-
-          allUtxos.push(...spendableUtxos.map(utxo => ({ ...utxo, keyPair })));
-        }
-      } catch (error) {
-        console.error(
-          `❌ Error fetching UTXOs for ${address}:`,
-          (error as { message: string }).message,
-        );
-      }
-    }
-    console.debug(`🔹 Total Spendable UTXOs: ${allUtxos.length}`);
-    return { spendableUtxos: allUtxos, addressKeyPairs: addressKeyPairMapping };
-  }
-
-  async getOnlySpendableUtxos() {
-    const address2Check = await this.getTransactionsAddresses();
-
-    const utxos = await firoElectrum.multiGetUnspentTransactions(address2Check);
-
-    const filteredUtxos = utxos.filter(utxo => utxo.confirmations > 0);
-
-    return filteredUtxos.map((utxo: UnspentTxOutputModel) => ({
-      ...utxo,
-      index: utxo.vout,
-    }));
-  }
-
-  async getPublicBalance(): Promise<BigNumber> {
-    const address2Check = await this.getTransactionsAddresses();
-
+  async getOnlySpendableUtxos(address: string, fetchRaw = true) {
     const utxos = await firoElectrum.multiGetUnspentTransactions(
-      address2Check,
-      false,
+      [address],
+      fetchRaw,
     );
-    const spendable = utxos.filter(el => el.confirmations > 0);
-
-    let balanceSat = 0;
-
-    spendable.forEach(el => {
-      balanceSat += el.satoshis;
-    });
-
-    await this.#storage.set(configs.STORAGE_KEYS.FIRO_WALLET_PUBLIC_BALANCE, {
-      balanceSat,
-    });
-
-    return new BigNumber(balanceSat);
+    return utxos.filter(u => u.address === address && u.confirmations > 0);
   }
 
   async getXpub(): Promise<string> {

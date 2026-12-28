@@ -84,7 +84,7 @@ packages/extension/src/ui/action/views/network-activity/components/network-activ
       :account-info="accountInfo"
       :spark-account="sparkAccount"
       :crypto-amount="cryptoAmount"
-      @update:spark-state="updateSparkState"
+      :token-price="tokenPrice"
     />
   </div>
 </template>
@@ -105,7 +105,6 @@ import { AccountsHeaderData, SparkAccount } from '@action/types/account';
 import { NetworkNames } from '@enkryptcom/types';
 import SynchronizeState from '@action/views/network-activity/components/synchronize-state.vue';
 import Loader from '@action/icons/common/loader.vue';
-import { BaseNetwork } from '@/types/base-network';
 
 const props = defineProps({
   cryptoAmount: {
@@ -160,17 +159,9 @@ const props = defineProps({
   },
 });
 
-const emits = defineEmits<{
-  (e: 'update:spark-state', network: BaseNetwork): void;
-}>();
-
 let timer: NodeJS.Timeout | null = null;
 const assumedError = ref(false);
 const synchronizeState = ref(false);
-
-const updateSparkState = (network: BaseNetwork) => {
-  emits('update:spark-state', network);
-};
 
 const chartOption = computed(() => ({
   width: 90,
