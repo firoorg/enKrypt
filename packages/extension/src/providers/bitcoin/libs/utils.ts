@@ -73,6 +73,19 @@ const getTxInfo = (
   return txInfo;
 };
 
+// Ordinals are excluded from the spendable balance but included in the
+// transaction as both an input and the first output.
+export const getTxChange = ({ inputs, outputs }: BTCTxInfo, fee: BNType) => {
+  const total = inputs.reduce<BNType>(
+    (sum, input) => sum.add(toBN(input.witnessUtxo.value)),
+    toBN(0),
+  );
+  return outputs.reduce(
+    (sum, output) => sum.sub(toBN(output.value)),
+    total.sub(fee),
+  );
+};
+
 export const isDustChange = (
   change: BNType,
   network: Pick<BitcoinNetwork, 'dust' | 'decimals'>,
