@@ -10,6 +10,8 @@ import { syncCoinSetsOnce } from '../updateAndSync/updateCoinSet';
 const { wallet, metadata } = vi.hoisted(() => ({
   metadata: vi.fn(),
   wallet: {
+    getTipHeader: vi.fn(),
+    getBlockHeader: vi.fn(),
     getUsedCoinsTagsTxHashes: vi.fn(),
     getUsedSparkCoinsTags: vi.fn(),
     getAllSparkAnonymitySetMeta: vi.fn(),
@@ -37,15 +39,18 @@ vi.mock('@/providers/bitcoin/libs/firo-wallet/base-firo-wallet', () => ({
   },
 }));
 const db = new IndexedDBHelper();
+const tip = { height: 10, hex: 'ab'.repeat(80) };
 let resetId: string;
 beforeEach(async () => {
   vi.resetAllMocks();
+  wallet.getTipHeader.mockResolvedValue(tip);
   await db.resetDB();
   resetId = await db.readData(keys.resetId);
   await db.activateSparkWallet('wallet', resetId);
   await db.saveData(keys.sparkSync, {
     revision: 'initial',
     pendingScan: false,
+    tip,
   });
 });
 
@@ -84,6 +89,19 @@ describe('anonymity set synchronization', () => {
     expect(await db.readData(keys.lastCheckedSetIndex)).toBe(1);
   });
 
+  it('repairs an unverified cache even if the set metadata already matches', async () => {
+    await db.clearData(keys.sparkSync);
+    const corrected = [set('old', 'a', 'replaced'), original[1]!];
+    remote(...corrected);
+    await syncCoinSetsOnce();
+    expect(await db.readData(keys.sets)).toEqual(corrected);
+    expect(await db.readData(keys.lastCheckedSetIndex)).toBe(0);
+    expect(await db.readData(keys.sparkSync)).toMatchObject({
+      tip,
+      pendingScan: true,
+    });
+  });
+
   it('replaces a changed earlier set and rewinds scanning', async () => {
     const replacement = [set('new', 'x', 'a'), original[1]!];
     remote(...replacement);
@@ -104,6 +122,40 @@ describe('anonymity set synchronization', () => {
     remote(...grown);
     await syncCoinSetsOnce();
     expect(await db.readData(keys.sets)).toEqual(grown);
+  });
+
+  it.each([false, true])(
+    'checks the previous header before reusing a growing set (reorg %s)',
+    async reorg => {
+      wallet.getTipHeader.mockResolvedValue({
+        height: 11,
+        hex: 'cd'.repeat(80),
+      });
+      wallet.getBlockHeader.mockResolvedValue(
+        reorg ? 'ef'.repeat(80) : tip.hex,
+      );
+      const grown = [
+        set('new', 'z', 'a', reorg ? 'replaced' : 'b'),
+        original[1]!,
+      ];
+      remote(...grown);
+      await syncCoinSetsOnce();
+      expect(await db.readData(keys.sets)).toEqual(grown);
+      expect(wallet.getBlockHeader).toHaveBeenCalledWith(tip.height);
+      expect(wallet.fetchAnonymitySetSector).toHaveBeenCalledTimes(
+        reorg ? 2 : 1,
+      );
+    },
+  );
+
+  it('discards a download if its chain tip changed between requests', async () => {
+    wallet.getTipHeader
+      .mockResolvedValueOnce(tip)
+      .mockResolvedValueOnce({ ...tip, hex: 'ef'.repeat(80) });
+    remote(set('replacement', 'z'));
+    await expect(syncCoinSetsOnce()).rejects.toThrow(/tip changed/);
+    expect(await db.readData(keys.sets)).toEqual(original);
+    expect(await db.readData(keys.lastCheckedSetIndex)).toBe(1);
   });
 
   it('keeps an unscanned download pending if the downloading tab closes', async () => {
@@ -231,6 +283,24 @@ describe('spent tag synchronization', () => {
       tags: ['a', 'b', 'c'],
       txHashes: [...old.txHashes, ['c', '3']],
     });
+  });
+
+  it('replaces spent tags when a reorganization preserves the overlap', async () => {
+    wallet.getTipHeader.mockResolvedValue({ ...tip, hex: 'cd'.repeat(80) });
+    const txHashes = [
+      ['x', '3'],
+      ['b', '2'],
+      ['c', '4'],
+    ];
+    wallet.getUsedCoinsTagsTxHashes.mockImplementation(
+      async (offset: number) => ({ tagsandtxids: txHashes.slice(offset) }),
+    );
+    await syncCoinSetsOnce();
+    expect(await db.readData(keys.usedCoinsTags)).toEqual({
+      tags: ['x', 'b', 'c'],
+      txHashes,
+    });
+    expect(wallet.getUsedCoinsTagsTxHashes).toHaveBeenCalledWith(0);
   });
 
   it('reloads from zero when the overlap changed without a length change', async () => {

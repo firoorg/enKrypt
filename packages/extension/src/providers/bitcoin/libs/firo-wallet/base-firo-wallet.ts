@@ -91,6 +91,14 @@ export class BaseFiroWallet {
     return firoElectrum.getTipHeight();
   }
 
+  async getTipHeader() {
+    return firoElectrum.getTipHeader();
+  }
+
+  async getBlockHeader(height: number) {
+    return firoElectrum.getBlockHeader(height);
+  }
+
   async broadcastTransaction(hex: string): Promise<string> {
     return firoElectrum.broadcast(hex);
   }

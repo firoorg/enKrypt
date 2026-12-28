@@ -21,7 +21,7 @@ const fetchTagPairs = async (offset: number) => {
 };
 
 // The caller commits the pairs together with the matching anonymity sets.
-export const fetchTagUpdates = async () => {
+export const fetchTagUpdates = async (canAppend: boolean) => {
   const local = await db.readData<{
     tags: string[];
     txHashes: [string, string][];
@@ -29,7 +29,7 @@ export const fetchTagUpdates = async () => {
 
   // The pair RPC takes a count to skip. Include the last known spend to
   // detect a changed or shortened chain before appending anything.
-  const cached = local?.txHashes ?? [];
+  const cached = canAppend ? (local?.txHashes ?? []) : [];
   const overlap = cached[cached.length - 1];
   const offset = Math.max(0, cached.length - 1);
   const pairs = await fetchTagPairs(offset);

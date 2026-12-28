@@ -7,6 +7,7 @@ import { fetchTagUpdates } from '@/libs/utils/updateAndSync/updateTagsSet';
 export type SparkSyncState = {
   revision: string;
   pendingScan: boolean;
+  tip: { height: number; hex: string };
 };
 
 export type StoredAnonymitySet = {
@@ -72,14 +73,25 @@ const fetchCoinsForSet = async (
 };
 
 export const syncCoinSetsOnce = async (): Promise<boolean> => {
-  const [previous, resetId] = await Promise.all([
+  const [previous, resetId, tip] = await Promise.all([
     db.readData<SparkSyncState | undefined>(DB_DATA_KEYS.sparkSync),
     db.readData<string | undefined>(DB_DATA_KEYS.resetId),
+    wallet.getTipHeader(),
   ]);
+  // A reorg can re-include the overlapping transaction. Only reuse a
+  // prefix or tail when the previous tip still belongs to this chain.
+  const oldTip = previous?.tip;
+  const canAppend =
+    !!oldTip &&
+    (tip.height === oldTip.height
+      ? tip.hex === oldTip.hex
+      : tip.height > oldTip.height &&
+        (await wallet.getBlockHeader(oldTip.height).catch(() => null)) ===
+          oldTip.hex);
   const [remoteMetas, localSets, tags] = await Promise.all([
     wallet.getAllSparkAnonymitySetMeta(),
     getSetsFromDb(),
-    fetchTagUpdates(),
+    fetchTagUpdates(canAppend),
   ]);
 
   if (!Array.isArray(remoteMetas) || !remoteMetas.length) {
@@ -96,7 +108,8 @@ export const syncCoinSetsOnce = async (): Promise<boolean> => {
       ) {
         throw new Error('Invalid Spark anonymity set metadata');
       }
-      const local = localSets[index];
+      // Rebuild once when upgrading an unverified cache.
+      const local = oldTip ? localSets[index] : undefined;
       if (
         local?.setHash === meta.setHash &&
         local.blockHash === meta.blockHash &&
@@ -105,7 +118,11 @@ export const syncCoinSetsOnce = async (): Promise<boolean> => {
         return local;
       }
 
-      const coins = await fetchCoinsForSet(index + 1, meta, local);
+      const coins = await fetchCoinsForSet(
+        index + 1,
+        meta,
+        canAppend ? local : undefined,
+      );
       if (new Set(coins.map(coin => coin[0])).size !== meta.size) {
         throw new Error('Duplicate Spark coins in anonymity set');
       }
@@ -117,6 +134,10 @@ export const syncCoinSetsOnce = async (): Promise<boolean> => {
   const setsChanged = changed >= 0 || sets.length !== localSets.length;
   // Another tab may have downloaded a set and closed before scanning it.
   if (!setsChanged && !tags && previous) return previous.pendingScan;
+
+  const latest = await wallet.getTipHeader();
+  if (latest.hex !== tip.hex || latest.height !== tip.height)
+    throw new Error('Spark chain tip changed during download');
 
   await db.updateMany(
     [
@@ -132,6 +153,7 @@ export const syncCoinSetsOnce = async (): Promise<boolean> => {
         [DB_DATA_KEYS.sparkSync]: {
           revision: crypto.randomUUID(),
           pendingScan: setsChanged || !!state?.pendingScan,
+          tip,
         },
         ...(tags && { [DB_DATA_KEYS.usedCoinsTags]: tags }),
         ...(setsChanged && {

@@ -248,7 +248,7 @@ export default class FiroElectrum {
     return bitcoin.address.toOutputScript(address, networkInfo).toString('hex');
   }
 
-  async getTipHeight(): Promise<number> {
+  private async readTip(): Promise<{ height: number; hex: unknown }> {
     const header = await this.mainClient?.request(
       'blockchain.headers.subscribe',
       [],
@@ -257,7 +257,22 @@ export default class FiroElectrum {
     if (!Number.isInteger(height) || height <= 0) {
       throw new Error('Could not read the current block height.');
     }
-    return height;
+    return { height, hex: header.hex };
+  }
+
+  async getTipHeader() {
+    const { height, hex } = await this.readTip();
+    if (typeof hex !== 'string' || !/^(?:[0-9a-f]{2}){80,}$/i.test(hex))
+      throw new Error('Could not read the current block header.');
+    return { height, hex };
+  }
+
+  async getBlockHeader(height: number): Promise<string> {
+    return this.mainClient!.request('blockchain.block.header', [height]);
+  }
+
+  async getTipHeight(): Promise<number> {
+    return (await this.readTip()).height;
   }
 
   async getUnspentTransactionsByAddress(

@@ -104,6 +104,25 @@ describe('FiroElectrumClient reconnect', () => {
     ]);
   });
 
+  it('compares the subscribed header with a raw header at its height', async () => {
+    const wallet = new FiroElectrum();
+    wallet.initialize();
+    const tip = { height: 100, hex: 'ab'.repeat(80) };
+    base.request.mockImplementation(async (method: string) => {
+      if (method === 'blockchain.headers.subscribe') return tip;
+      if (method === 'blockchain.block.header') return tip.hex;
+      return 'ok';
+    });
+    expect(await wallet.getTipHeader()).toEqual(tip);
+    expect(await wallet.getBlockHeader(tip.height)).toBe(tip.hex);
+    expect(base.request).toHaveBeenLastCalledWith(
+      'blockchain.block.header',
+      [100],
+    );
+    base.request.mockResolvedValueOnce({ height: 100, hex: '02' });
+    await expect(wallet.getTipHeader()).rejects.toThrow(/block header/);
+  });
+
   it('switches peers after a failed connection without replaying requests', async () => {
     const wallet = new FiroElectrum();
     wallet.initialize();
