@@ -91,7 +91,7 @@
       />
       <send-fee-select
         :in-swap="false"
-        :exact="network.name === NetworkNames.Firo"
+        :exact="network.name === NetworkNames.Firo || !isSendToken"
         :selected="selectedFee"
         :fee="gasCostValues[selectedFee]"
         @open-popup="toggleSelectFee"
@@ -100,7 +100,7 @@
       <transaction-fee-view
         v-model="isOpenSelectFee"
         :fees="gasCostValues"
-        :exact="network.name === NetworkNames.Firo"
+        :exact="network.name === NetworkNames.Firo || !isSendToken"
         :selected="selectedFee"
         :is-header="true"
         @gas-type-changed="selectFee"
@@ -123,7 +123,7 @@
           )
         "
         :decimals="network.decimals"
-        :below-dust="Number(sendAmount) < network.dust"
+        :below-dust="isSendToken && Number(sendAmount) < network.dust"
         :change-below-dust="changeBelowDust"
         :dust="(props.network as BitcoinNetwork).dust.toString()"
         :not-enough="nativeBalanceAfterTransaction.isNeg()"
@@ -162,6 +162,7 @@ import BitcoinAPI from '@/providers/bitcoin/libs/api';
 import {
   getGasCostValues,
   getTxInfo as getBTCTxInfo,
+  getTxChange,
   isAddress,
   isDustChange,
   isSparkAddress,
@@ -244,7 +245,9 @@ const accountUTXOs = ref<HaskoinUnspentType[]>([]);
 const isOpenSelectNft = ref(false);
 const isOpenSelectToken = ref(false);
 
-const sendAmount = computed(() => amount.value || '0');
+const sendAmount = computed(() =>
+  props.isSendToken && amount.value ? amount.value : '0',
+);
 
 const isMaxSelected = ref<boolean>(false);
 const isUtxosLoading = ref<boolean>(true);
@@ -290,7 +293,6 @@ const nativeBalanceAfterTransaction = computed(() => {
 
 const changeBelowDust = computed(
   () =>
-    props.network.name === NetworkNames.Firo &&
     !isSparkAddressTo.value &&
     isDustChange(nativeBalanceAfterTransaction.value, props.network),
 );
@@ -364,7 +366,10 @@ const setTransactionFees = () => {
   if (accountUTXOs.value.length) setBaseCosts(false);
 };
 
-watch([isSparkAddressTo, typedMintAmount], setTransactionFees);
+watch(
+  [isSparkAddressTo, typedMintAmount, () => props.isSendToken],
+  setTransactionFees,
+);
 
 watch(gasCostValues, () => {
   if (isMaxSelected.value) setMaxValue();
@@ -615,57 +620,43 @@ const sendSparkAction = async () => {
 const recentlySentAddresses = new RecentlySentAddressesState();
 
 const sendAction = async () => {
-  // Firo's asynchronous account lookup must keep the payment and fee bound
-  // to the same review. Other Bitcoin flows retain their existing behavior.
-  const review =
-    props.network.name === NetworkNames.Firo
-      ? {
-          request: latestRequest,
-          amount: sendAmount.value,
-          toAddress: addressTo.value,
-          gasPriceType: selectedFee.value,
-          gasFee: gasCostValues.value[selectedFee.value],
-          isSendToken: props.isSendToken,
-        }
-      : undefined;
+  const request = latestRequest;
+  // Keep the amount or ordinal, recipient and fee bound to the same review.
+  const reviewedAmount = sendAmount.value;
+  const nft = props.isSendToken ? undefined : selectedNft.value;
+  const toAddress = addressTo.value;
+  const gasPriceType = selectedFee.value;
+  const gasFee = gasCostValues.value[gasPriceType];
   const isCurrent = () =>
-    !review ||
-    (review.request === latestRequest &&
-      isInputsValid.value &&
-      review.amount === sendAmount.value &&
-      review.toAddress === addressTo.value &&
-      review.gasPriceType === selectedFee.value &&
-      review.gasFee === gasCostValues.value[selectedFee.value] &&
-      review.isSendToken === props.isSendToken);
+    request === latestRequest &&
+    isInputsValid.value &&
+    reviewedAmount === sendAmount.value &&
+    toAddress === addressTo.value &&
+    gasPriceType === selectedFee.value &&
+    gasFee === gasCostValues.value[gasPriceType] &&
+    nft === (props.isSendToken ? undefined : selectedNft.value);
 
-  await recentlySentAddresses.addRecentlySentAddress(
-    props.network,
-    review?.toAddress ?? addressTo.value,
-  );
+  await recentlySentAddresses.addRecentlySentAddress(props.network, toAddress);
 
   const keyring = new PublicKeyRing();
   const fromAccountInfo = await keyring.getAccount(addressFrom.value);
   if (!isCurrent()) return;
   const currentFee = toBN(
-    toBase(
-      (review?.gasFee ?? gasCostValues.value[selectedFee.value]).nativeValue,
-      selectedAsset.value.decimals,
-    ),
+    toBase(gasFee.nativeValue, selectedAsset.value.decimals),
   );
   let txInfo = getBTCTxInfo(accountUTXOs.value);
-  let toAmount = toBN(
-    toBase(review?.amount ?? sendAmount.value, selectedAsset.value.decimals),
-  );
+  let toAmount = toBN(toBase(reviewedAmount, selectedAsset.value.decimals));
 
-  if (props.isSendToken) {
+  if (!nft) {
     txInfo.outputs.push({
-      address: review?.toAddress ?? addressTo.value,
+      address: toAddress,
       value: toAmount.toNumber(),
     });
   } else {
     const api = (await props.network.api()) as BitcoinAPI;
-    const [txid, index] = selectedNft.value.id.split(':');
+    const [txid, index] = nft.id.split(':');
     const ordinalTx = await api.getTransactionStatus(txid);
+    if (!isCurrent()) return;
     const ordinalOutput = ordinalTx!.outputs[parseInt(index)];
     txInfo = getBTCTxInfo(accountUTXOs.value, {
       address: ordinalOutput.address,
@@ -680,16 +671,12 @@ const sendAction = async () => {
     });
     toAmount = toBN(ordinalOutput.value);
     txInfo.outputs.push({
-      address: addressTo.value,
+      address: toAddress,
       value: ordinalOutput.value,
     });
   }
-  const remainder = UTXOBalance.value.sub(toAmount).sub(currentFee);
-  if (
-    review &&
-    (remainder.isNeg() || isDustChange(remainder, props.network))
-  )
-    return;
+  const remainder = getTxChange(txInfo, currentFee);
+  if (remainder.isNeg() || isDustChange(remainder, props.network)) return;
   if (remainder.gtn(0)) {
     txInfo.outputs.push({
       address: props.network.displayAddress(addressFrom.value),
@@ -699,24 +686,24 @@ const sendAction = async () => {
 
   const txVerifyInfo: VerifyTransactionParams = {
     TxInfo: JSON.stringify(txInfo),
-    isNFT: !props.isSendToken,
-    NFTData: !props.isSendToken ? selectedNft.value : undefined,
+    isNFT: !!nft,
+    NFTData: nft,
     toToken: {
       amount: toAmount.toString(),
       decimals: selectedAsset.value.decimals!,
       icon: selectedAsset.value.icon as string,
       symbol: selectedAsset.value.symbol,
       valueUSD: new BigNumber(selectedAsset.value.price || '0')
-        .times(review?.amount ?? sendAmount.value)
+        .times(reviewedAmount)
         .toString(),
       name: selectedAsset.value.name,
       price: selectedAsset.value.price || '0',
     },
     fromAddress: fromAccountInfo.address,
     fromAddressName: fromAccountInfo.name,
-    gasFee: review?.gasFee ?? gasCostValues.value[selectedFee.value],
-    gasPriceType: review?.gasPriceType ?? selectedFee.value,
-    toAddress: review?.toAddress ?? addressTo.value,
+    gasFee,
+    gasPriceType,
+    toAddress,
   };
 
   const routedRoute = router.resolve({

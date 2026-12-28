@@ -34,7 +34,7 @@
           <verify-transaction-nft v-if="isNft" :item="txData.NFTData!" />
           <verify-transaction-fee
             :fee="txData.gasFee"
-            :exact="network.name === NetworkNames.Firo"
+            :exact="network.name === NetworkNames.Firo || isNft"
           />
           <p v-if="errorMsg" class="verify-transaction__error">
             {{ errorMsg }}
