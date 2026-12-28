@@ -105,7 +105,7 @@ import { EvmNetwork } from '../types/evm-network';
 import { ProviderRequestOptions } from '@/types/provider';
 import PublicKeyRing from '@/libs/keyring/public-keyring';
 import { fromBase } from '@enkryptcom/utils';
-import { getError } from '@/libs/error';
+import { getCustomError, getError } from '@/libs/error';
 import { ErrorCodes } from '../types';
 import AccountState from '../libs/accounts-state';
 import { isWalletRestricted } from '@/libs/utils/screening';
@@ -177,12 +177,17 @@ const decline = async () => {
 };
 
 const connect = async () => {
-  const { Resolve } = await windowPromise;
-  const accountState = new AccountState();
-  await accountState.addApprovedAddress(
-    accountHeaderData.value.selectedAccount!.address,
-    Options.value.domain,
-  );
+  const { Resolve, walletVersion } = await windowPromise;
+  const accountState = new AccountState(walletVersion);
+  try {
+    await accountState.addApprovedAddress(
+      accountHeaderData.value.selectedAccount!.address,
+      Options.value.domain,
+    );
+  } catch (error) {
+    Resolve.value({ error: getCustomError((error as Error).message) });
+    return;
+  }
   Resolve.value({
     result: JSON.stringify([accountHeaderData.value.selectedAccount!.address]),
   });

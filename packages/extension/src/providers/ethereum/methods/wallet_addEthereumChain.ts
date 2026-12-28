@@ -41,6 +41,12 @@ const method: MiddlewareFunction = async function (
 ): Promise<void> {
   if (payload.method !== 'wallet_addEthereumChain') return next();
   else {
+    const domainState = new DomainState();
+    try {
+      await domainState.walletVersion;
+    } catch (error) {
+      return res(getCustomError((error as Error).message));
+    }
     if (
       !payload.params ||
       payload.params.length < 1 ||
@@ -52,6 +58,7 @@ const method: MiddlewareFunction = async function (
       payload.params![0].chainId,
       payload.options?.tabId,
       res,
+      domainState,
     );
     if (!setExisting) {
       const params: AddEthereumChainPayload = payload.params![0];
@@ -88,7 +95,12 @@ const method: MiddlewareFunction = async function (
         )
         .then(({ error }) => {
           if (error) return res(error);
-          setExistingCustomNetwork(chainID, payload.options?.tabId, res);
+          setExistingCustomNetwork(
+            chainID,
+            payload.options?.tabId,
+            res,
+            domainState,
+          );
         });
     }
   }
@@ -115,6 +127,7 @@ const setExistingCustomNetwork = async (
   chainId: `0x${string}`,
   tabId: number | undefined,
   res: CallbackFunction,
+  domainState: DomainState,
 ): Promise<boolean> => {
   const customNetworksState = new CustomNetworksState();
   const customNetworks = await customNetworksState.getAllCustomEVMNetworks();
@@ -139,32 +152,36 @@ const setExistingCustomNetwork = async (
       }),
       provider: ProviderName.ethereum,
       tabId,
-    }).then(() => {
-      const domainState = new DomainState();
-      const networksState = new NetworksState();
-      networksState.setNetworkStatus(existingNetwork!.name, true);
-      return domainState.getSelectedNetWork().then(async curNetwork => {
-        if (curNetwork !== existingNetwork!.name) {
-          await sendToBackgroundFromBackground({
-            message: JSON.stringify({
-              method: InternalMethods.sendToTab,
-              params: [
-                {
-                  method: MessageMethod.changeChainId,
-                  params: [existingNetwork!.chainID],
-                },
-              ],
-            }),
-            provider: ProviderName.ethereum,
-            tabId,
-          });
-          await domainState
-            .setSelectedNetwork(existingNetwork!.name)
-            .then(() => res(null, null));
-        }
+    })
+      .then(() => {
+        const networksState = new NetworksState();
+        networksState.setNetworkStatus(existingNetwork!.name, true);
+        return domainState.getSelectedNetWork().then(async curNetwork => {
+          if (curNetwork !== existingNetwork!.name) {
+            await sendToBackgroundFromBackground({
+              message: JSON.stringify({
+                method: InternalMethods.sendToTab,
+                params: [
+                  {
+                    method: MessageMethod.changeChainId,
+                    params: [existingNetwork!.chainID],
+                  },
+                ],
+              }),
+              provider: ProviderName.ethereum,
+              tabId,
+            });
+            await domainState
+              .setSelectedNetwork(existingNetwork!.name)
+              .then(() => res(null, null));
+          }
+          return true;
+        });
+      })
+      .catch(error => {
+        res(getCustomError(error.message));
         return true;
       });
-    });
   }
   return false;
 };

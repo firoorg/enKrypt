@@ -3,13 +3,20 @@ import {
   ProviderRequestOptions,
 } from '@/types/provider';
 import Browser from 'webextension-polyfill';
-import BrowserStorage from '../common/browser-storage';
+import WalletMetadataStorage from '../common/wallet-metadata-storage';
 import tabInfo from '../utils/tab-info';
 import { IState, StorageKeys } from './types';
+import {
+  getWalletVersion,
+  type WalletVersion,
+} from '@/libs/keyring/wallet-lock';
 class DomainState {
-  #storage: BrowserStorage;
-  constructor() {
-    this.#storage = new BrowserStorage(InternalStorageNamespace.domainState);
+  #storage: WalletMetadataStorage;
+  constructor(readonly walletVersion: WalletVersion = getWalletVersion()) {
+    this.#storage = new WalletMetadataStorage(
+      InternalStorageNamespace.domainState,
+      walletVersion,
+    );
   }
   async setSelectedNetwork(name: string): Promise<void> {
     const state = await this.getState();

@@ -12,14 +12,20 @@ import NetworksState from '@/libs/networks-state';
 import { trackNetwork } from '@/libs/metrics';
 import { NetworkChangeEvents } from '@/libs/metrics/types';
 
-const method: MiddlewareFunction = function (
+const method: MiddlewareFunction = async function (
   this: EthereumProvider,
   payload: ProviderRPCRequest,
   res,
   next,
-): void {
+): Promise<void> {
   if (payload.method !== 'wallet_switchEthereumChain') return next();
   else {
+    const domainState = new DomainState();
+    try {
+      await domainState.walletVersion;
+    } catch (error) {
+      return res(getCustomError((error as Error).message));
+    }
     if (
       !payload.params ||
       payload.params.length < 1 ||
@@ -58,12 +64,12 @@ const method: MiddlewareFunction = function (
             provider: validNetwork.provider,
             tabId: payload.options?.tabId,
           });
-          const domainState = new DomainState();
           const networksState = new NetworksState();
           networksState.setNetworkStatus(validNetwork.name, true);
           domainState
             .setSelectedNetwork(validNetwork.name)
-            .then(() => res(null, null));
+            .then(() => res(null, null))
+            .catch(error => res(getCustomError(error.message)));
         });
       } else {
         return res(
