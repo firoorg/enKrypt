@@ -12,6 +12,7 @@ type ElectrumClientInternals = ElectrumClient & {
 const RECONNECT_TIMEOUT_MS = 15_000;
 
 export default class FiroElectrumClient extends ElectrumClient {
+  onConnectFailure?: () => void;
   #clientName: string | undefined = 'enkrypt';
   #protocolVersion: string | undefined = '1.4';
   #reconnecting: Promise<void> | null = null;
@@ -47,7 +48,8 @@ export default class FiroElectrumClient extends ElectrumClient {
         console.debug(`Negotiated version: [${version}]`);
       }
     } catch (err) {
-      self.status = 0;
+      if (self.status) this.close();
+      this.onConnectFailure?.();
       throw new Error(`failed to connect to electrum server: [${err}]`);
     }
 

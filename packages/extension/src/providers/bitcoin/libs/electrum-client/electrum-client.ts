@@ -38,20 +38,6 @@ const hardcodedPeers: Peer[] = [
   { host: 'electrumx03.firo.org', tcp: '50001', ssl: '50002' },
 ];
 
-/**
- * Returns random hardcoded electrum server guaranteed to work
- * at the time of writing.
- *
- * @returns {Promise<{tcp, host}|*>}
- */
-function getRandomHardcodedPeer(): Peer {
-  const hardcodedPeer = getRandomItem(hardcodedPeers);
-  if (hardcodedPeer) {
-    return hardcodedPeer;
-  }
-  throw new Error('No hardcoded electrum peers available');
-}
-
 export default class FiroElectrum {
   mainClient?: FiroElectrumClient = undefined;
 
@@ -74,9 +60,18 @@ export default class FiroElectrum {
 
   // The first request opens the socket using the shared reconnect promise.
   initialize() {
-    if (this.mainClient) return;
-    const peer = getRandomHardcodedPeer();
-    this.mainClient = new FiroElectrumClient(peer.host, 50004, 'wss');
+    this.mainClient ??= this.createClient();
+  }
+
+  private createClient(previous?: Peer): FiroElectrumClient {
+    const peer = getRandomItem(hardcodedPeers.filter(p => p !== previous));
+    if (!peer) throw new Error('No hardcoded electrum peers available');
+    const client = new FiroElectrumClient(peer.host, 50004, 'wss');
+    // Rotate only for a later request. Never replay a failed broadcast.
+    client.onConnectFailure = () => {
+      if (this.mainClient === client) this.mainClient = this.createClient(peer);
+    };
+    return client;
   }
 
   disconnect() {

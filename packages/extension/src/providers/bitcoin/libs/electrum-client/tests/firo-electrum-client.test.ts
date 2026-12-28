@@ -10,12 +10,17 @@ const base = vi.hoisted(() => ({
 // and request() fails then, like the library does.
 vi.mock('electrum-client-browser', () => ({
   default: class {
+    constructor(readonly host: string) {}
     status = 0;
     client = { connect: () => base.socketConnect() };
 
     request(method: string, params: unknown[]) {
       if (this.status === 0) throw new Error('connection not established');
       return base.request(method, params);
+    }
+
+    blockchain_transaction_broadcast(hex: string) {
+      return this.request('blockchain.transaction.broadcast', [hex]);
     }
 
     keepAlive() {
@@ -29,6 +34,8 @@ vi.mock('electrum-client-browser', () => ({
   },
 }));
 
+vi.mock('../../firo-wallet/base-firo-wallet', () => ({}));
+import FiroElectrum from '../electrum-client';
 import FiroElectrumClient from '../firo-electrum-client';
 
 type Status = { status: number };
@@ -68,6 +75,36 @@ describe('FiroElectrumClient reconnect', () => {
       ['a', []],
       ['b', []],
     ]);
+  });
+
+  it('switches peers after a failed connection without replaying requests', async () => {
+    const wallet = new FiroElectrum();
+    wallet.initialize();
+    const first = wallet.mainClient!;
+    base.socketConnect.mockRejectedValueOnce(new Error('offline'));
+    await expect(wallet.broadcast('tx')).rejects.toThrow('offline');
+    expect(base.request).not.toHaveBeenCalled();
+    expect(base.socketConnect).toHaveBeenCalledTimes(1);
+    expect(wallet.mainClient).not.toHaveProperty(
+      'host',
+      Reflect.get(first, 'host'),
+    );
+
+    await wallet.getUsedCoinsTagsTxHashes(0);
+    expect(sentMethods()).toEqual([
+      'server.version',
+      'spark.getusedcoinstagstxhashes',
+    ]);
+  });
+
+  it('does not replace a client after leaving Firo during connection', async () => {
+    const wallet = new FiroElectrum();
+    wallet.initialize();
+    base.socketConnect.mockRejectedValueOnce(new Error('offline'));
+    const pending = wallet.getUsedCoinsTagsTxHashes(0);
+    wallet.disconnect();
+    await expect(pending).rejects.toThrow();
+    expect(wallet.mainClient).toBeUndefined();
   });
 
   it('sends straight through while connected', async () => {
