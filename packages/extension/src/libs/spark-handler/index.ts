@@ -54,10 +54,14 @@ export async function sendFromSparkAddress(
   signal?.throwIfAborted();
   const key = await getSparkSpendKey();
   const walletId = await getSparkWalletId(key);
+  // Spark accepts uppercase encodings. Compare against the lowercase
+  // addresses derived by the wallet without changing the payment destination.
+  const recipient = isSparkTransaction ? to.toLowerCase() : to;
   const isSelfSend =
-    to === sender.address ||
-    (isSparkTransaction &&
-      (to === walletId || (await getSparkAddresses(key)).has(to)));
+    isSparkTransaction &&
+    (recipient === sender.address ||
+      recipient === walletId ||
+      (await getSparkAddresses(key)).has(recipient));
   const seed = new Uint8Array(key);
   signal?.throwIfAborted();
 

@@ -226,7 +226,7 @@ const runRebuild = async (
     if (
       !entry.isIncoming &&
       entry.created.gt(0) &&
-      ownedAddresses?.has(savedRow.to) &&
+      ownedAddresses?.has(savedRow.to?.toLowerCase()) &&
       !entry.spent.minus(entry.created).eq(savedRow.value)
     ) {
       selfSends.add(entry.txid);

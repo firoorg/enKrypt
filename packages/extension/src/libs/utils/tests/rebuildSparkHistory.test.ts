@@ -487,15 +487,17 @@ describe('rebuildSparkHistory', () => {
     },
   );
 
-  it.each([60_000, 5_000])(
+  it.each([
+    [60_000, 'sm1second'],
+    [5_000, 'SM1SECOND'],
+  ] as const)(
     'updates a confirmed %d transfer to another owned Spark address to its fee',
-    async amount => {
+    async (amount, to) => {
       const self = [
         makeCoin(100_000, txid(1), txid(2)),
         makeCoin(amount, txid(2)),
         makeCoin(90_000 - amount, txid(2)),
       ];
-      const to = 'sm1second';
       const row = buildSparkActivity(
         findEntry(self, txid(2)),
         undefined,
@@ -509,7 +511,7 @@ describe('rebuildSparkHistory', () => {
       await rebuildSparkHistory({
         coins: self,
         network,
-        ownedAddresses: new Set([SPARK_ADDRESS, to]),
+        ownedAddresses: new Set([SPARK_ADDRESS, 'sm1second']),
       });
       expect(
         (await getRows()).find(r => r.transactionHash === txid(2)),

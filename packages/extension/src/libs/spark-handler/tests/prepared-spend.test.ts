@@ -18,11 +18,11 @@ vi.mock('@/providers/bitcoin/libs/utils', () => ({
   isSparkAddress: async (to: string) => to.includes('-'),
 }));
 vi.mock('../getSparkAddresses', () => ({
-  getSparkAddresses: async (key: Buffer) => new Set([key[0] + '-4']),
+  getSparkAddresses: async (key: Buffer) => new Set(['sm1-' + key[0] + '-4']),
 }));
 vi.mock('../generateSparkWallet', () => ({
   getSparkState: async (key: Buffer, index: number) => ({
-    defaultAddress: `${key[0]}-${index}`,
+    defaultAddress: `sm1-${key[0]}-${index}`,
   }),
 }));
 
@@ -30,10 +30,13 @@ afterEach(() => vi.unstubAllGlobals());
 
 it.each([
   ['public', false],
-  ['2-4', false],
-  ['1-3', true],
-  ['1-4', true],
-  ['1-0', true],
+  ['SM1-2-4', false],
+  ['sm1-1-3', true],
+  ['SM1-1-3', true],
+  ['sm1-1-4', true],
+  ['SM1-1-4', true],
+  ['sm1-1-0', true],
+  ['SM1-1-0', true],
 ] as const)(
   'binds the preview and ownership of %s to the worker key',
   async (recipient, isSelfSend) => {
@@ -53,9 +56,9 @@ it.each([
     );
 
     const spend = await sendFromSparkAddress(networks.bitcoin, recipient, '1', {
-      sender: { address: '1-3', diversifier: 3 },
+      sender: { address: 'sm1-1-3', diversifier: 3 },
     });
-    expect(spend.walletId).toBe('1-0');
+    expect(spend.walletId).toBe('sm1-1-0');
     expect(spend.isSelfSend).toBe(isSelfSend);
     expect(await isCurrentSparkSpend(spend)).toBe(false);
     key.mockRejectedValueOnce(new Error('locked'));
