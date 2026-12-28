@@ -13,8 +13,11 @@ import PublicKeyRing from '@/libs/keyring/public-keyring';
 import type { WindowPromiseType } from '@/types/ui';
 import { getCustomError } from '@/libs/error';
 import { RPCRequestType } from '@enkryptcom/types';
+import { getWalletVersion } from '@/libs/keyring/wallet-lock';
 
 export default (paramCount: number): Promise<WindowPromiseType> => {
+  const walletVersion = getWalletVersion();
+  walletVersion.catch(() => undefined);
   let PromResolve: (val: WindowPromiseType) => void;
   const RetPromise: Promise<WindowPromiseType> = new Promise(resolve => {
     PromResolve = resolve;
@@ -55,7 +58,7 @@ export default (paramCount: number): Promise<WindowPromiseType> => {
     // prevents browser back button
 
     newWindowOnMessageFromBackground(
-      (message): Promise<InternalOnMessageResponse> => {
+      async (message): Promise<InternalOnMessageResponse> => {
         if (
           message.sender.context !== Destination.background ||
           message.provider !== ProviderName.enkrypt
@@ -77,12 +80,18 @@ export default (paramCount: number): Promise<WindowPromiseType> => {
             ),
           });
         }
+        try {
+          await walletVersion;
+        } catch (error) {
+          return { error: getCustomError((error as Error).message) };
+        }
         options.domain = RPCRequest.options?.domain as string;
         options.url = RPCRequest.options?.url as string;
         options.faviconURL = RPCRequest.options?.faviconURL as string;
         options.title = RPCRequest.options?.title as string;
         Request.value = RPCRequest;
         PromResolve({
+          walletVersion,
           KeyRing,
           Request,
           options,

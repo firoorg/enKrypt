@@ -1,11 +1,13 @@
 import { InternalStorageNamespace } from '@/types/provider';
-import BrowserStorage from '@/libs/common/browser-storage';
+import WalletMetadataStorage from '@/libs/common/wallet-metadata-storage';
 import { IState, StorageKeys } from './types';
+import type { WalletVersion } from '@/libs/keyring/wallet-lock';
 class AccountState {
-  #storage: BrowserStorage;
-  constructor() {
-    this.#storage = new BrowserStorage(
+  #storage: WalletMetadataStorage;
+  constructor(version?: WalletVersion) {
+    this.#storage = new WalletMetadataStorage(
       InternalStorageNamespace.evmAccountsState,
+      version,
     );
   }
   async addApprovedAddress(address: string, domain: string): Promise<void> {

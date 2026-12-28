@@ -639,7 +639,7 @@ const onSelectedAddressChanged = async (newAccount: EnkryptAccount) => {
     if (Object.keys(accountStates).includes(network.provider)) {
       const AccountState = new accountStates[
         network.provider as keyof typeof accountStates
-      ]();
+      ](domainState.walletVersion);
       await AccountState.addApprovedAddress(newAccount.address, domain);
     }
     if (!isCurrent()) return;

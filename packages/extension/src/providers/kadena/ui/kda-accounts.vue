@@ -62,7 +62,7 @@ import LinkIcon from '@action/icons/connect/link-icon.vue';
 import InfoIconGray from '@action/icons/common/info-icon-gray.vue';
 import { WindowPromiseHandler } from '@/libs/window-promise';
 import { ProviderRequestOptions } from '@/types/provider';
-import { getError } from '@/libs/error';
+import { getCustomError, getError } from '@/libs/error';
 import AccountState from '../libs/accounts-state';
 import { KadenaNetwork } from '../types/kadena-network';
 import { ErrorCodes } from '@/providers/ethereum/types';
@@ -94,9 +94,14 @@ const decline = async () => {
 };
 
 const connect = async () => {
-  const { Resolve } = await windowPromise;
-  const accountState = new AccountState();
-  await accountState.addApprovedDomain(Options.value.domain);
+  const { Resolve, walletVersion } = await windowPromise;
+  const accountState = new AccountState(walletVersion);
+  try {
+    await accountState.addApprovedDomain(Options.value.domain);
+  } catch (error) {
+    Resolve.value({ error: getCustomError((error as Error).message) });
+    return;
+  }
   Resolve.value({
     result: JSON.stringify(truncate),
   });

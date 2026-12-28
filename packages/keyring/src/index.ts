@@ -24,6 +24,14 @@ import assert from "assert";
 import configs from "./configs";
 import { pathParser } from "./utils";
 
+// Shared by metadata writers that must not outlive a wallet reset.
+export const getWalletVersion = async (
+  storage: Storage,
+): Promise<string | undefined> => {
+  const encrypted = await storage.get(configs.STORAGE_KEYS.ENCRYPTED_MNEMONIC);
+  return encrypted?.salt;
+};
+
 class KeyRing {
   #storage: Storage;
 
@@ -99,10 +107,7 @@ class KeyRing {
   // Encryption uses a fresh salt on every initialization, even when the
   // same mnemonic is restored. No extra persistent identifier is needed.
   async getWalletVersion(): Promise<string | undefined> {
-    const encrypted = await this.#storage.get(
-      configs.STORAGE_KEYS.ENCRYPTED_MNEMONIC,
-    );
-    return encrypted?.salt;
+    return getWalletVersion(this.#storage);
   }
 
   #resetTimeout(): void {

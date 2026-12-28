@@ -9,14 +9,20 @@ import BitcoinProvider from '..';
 import { BitcoinNetworks } from '../types';
 import { trackNetwork } from '@/libs/metrics';
 import { NetworkChangeEvents } from '@/libs/metrics/types';
-const method: MiddlewareFunction = function (
+const method: MiddlewareFunction = async function (
   this: BitcoinProvider,
   payload: ProviderRPCRequest,
   res,
   next,
-): void {
+): Promise<void> {
   if (payload.method !== 'btc_switchNetwork') return next();
   else {
+    const domainState = new DomainState();
+    try {
+      await domainState.walletVersion;
+    } catch (error) {
+      return res(getCustomError((error as Error).message));
+    }
     if (
       !payload.params ||
       payload.params.length < 1 ||
@@ -41,10 +47,10 @@ const method: MiddlewareFunction = function (
         provider: validNetwork.provider,
         tabId: payload.options?.tabId,
       }).then(() => {
-        const domainState = new DomainState();
         domainState
           .setSelectedNetwork(validNetwork.name)
-          .then(() => res(null, true));
+          .then(() => res(null, true))
+          .catch(error => res(getCustomError(error.message)));
       });
     } else {
       return res(

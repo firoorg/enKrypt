@@ -77,7 +77,7 @@ import { WindowPromiseHandler } from '@/libs/window-promise';
 import { BitcoinNetwork } from '../types/bitcoin-network';
 import { ProviderRequestOptions } from '@/types/provider';
 import { fromBase } from '@enkryptcom/utils';
-import { getError } from '@/libs/error';
+import { getCustomError, getError } from '@/libs/error';
 import { ErrorCodes } from '@/providers/ethereum/types';
 import { getAccountsByNetworkName } from '@/libs/utils/accounts';
 import AccountState from '../libs/accounts-state';
@@ -144,12 +144,17 @@ const decline = async () => {
 };
 
 const connect = async () => {
-  const { Resolve } = await windowPromise;
-  const accountState = new AccountState();
-  await accountState.addApprovedAddress(
-    accountHeaderData.value.selectedAccount!.address,
-    Options.value.domain,
-  );
+  const { Resolve, walletVersion } = await windowPromise;
+  const accountState = new AccountState(walletVersion);
+  try {
+    await accountState.addApprovedAddress(
+      accountHeaderData.value.selectedAccount!.address,
+      Options.value.domain,
+    );
+  } catch (error) {
+    Resolve.value({ error: getCustomError((error as Error).message) });
+    return;
+  }
   Resolve.value({
     result: JSON.stringify([accountHeaderData.value.selectedAccount!.address]),
   });

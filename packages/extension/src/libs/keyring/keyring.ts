@@ -12,8 +12,7 @@ import {
   WalletType,
 } from '@enkryptcom/types';
 import BrowserStorage from '../common/browser-storage';
-
-const WALLET_LOCK = 'enkrypt-wallet';
+import { WALLET_LOCK } from './wallet-lock';
 
 export class KeyRingBase {
   #keyring: KeyRing;
