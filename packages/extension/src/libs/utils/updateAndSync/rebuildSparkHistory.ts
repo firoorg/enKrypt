@@ -206,7 +206,9 @@ const runRebuild = async (
   if (coins.length && !entries.length) return true;
 
   const [saved, signatures] = await Promise.all([
-    sparkHistoryState.getAllActivities(options),
+    fetchDetails
+      ? sparkHistoryState.getAllActivities(options)
+      : sparkHistoryState.getStoredActivities(options),
     sparkHistoryState.getSyncedSignatures(options),
   ]);
   const savedByTxid = new Map(saved.map(act => [act.transactionHash, act]));

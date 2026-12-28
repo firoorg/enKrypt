@@ -20,17 +20,37 @@ type ActivityTime = Pick<SparkActivity, 'timestamp' | 'sparkSeenAt'>;
 export const newestFirst = (a: ActivityTime, b: ActivityTime) =>
   (b.timestamp || b.sparkSeenAt || 0) - (a.timestamp || a.sparkSeenAt || 0);
 
-const recentActivities = (rows: SparkActivity[]) => {
+const recentActivities = (
+  rows: SparkActivity[],
+  synced: Record<string, string>,
+) => {
   if (rows.length <= MAX_SPARK_ACTIVITIES) return rows.sort(newestFirst);
   // The first scan can discover hundreds of undated receipts at once. Keep
   // pending sends while their inputs are reserved, then apply normal ordering.
   const cutoff = Date.now() - PENDING_SPENT_TTL_MS;
   const pending = (row: SparkActivity) =>
     Number(row.status === ActivityStatus.pending && row.timestamp > cutoff);
-  return rows
-    .sort((a, b) => pending(b) - pending(a) || newestFirst(a, b))
-    .slice(0, MAX_SPARK_ACTIVITIES)
-    .sort(newestFirst);
+  // A local payment can confirm in the same scan as older receipts. Use
+  // observation order for retention without changing its displayed date.
+  const observed = (row: SparkActivity) => row.sparkSeenAt || row.timestamp;
+  rows.sort(
+    (a, b) =>
+      pending(b) - pending(a) ||
+      observed(b) - observed(a) ||
+      b.timestamp - a.timestamp,
+  );
+  const visible = rows.slice(0, MAX_SPARK_ACTIVITIES).sort(newestFirst);
+  // A scan cannot recover a local recipient or the amount excluding fees.
+  // Keep the latest 500 local sends independently of the visible cache.
+  const local = (row: SparkActivity) =>
+    row.transactionHash &&
+    !row.isIncoming &&
+    row.type === ActivityType.transaction &&
+    !(row.transactionHash in synced);
+  const slots = MAX_SPARK_ACTIVITIES - visible.filter(local).length;
+  return visible.concat(
+    rows.slice(MAX_SPARK_ACTIVITIES).filter(local).slice(0, slots),
+  );
 };
 
 // Storage replaces the entire namespace, so all action tabs and wallets
@@ -72,7 +92,7 @@ class SparkHistoryState {
   ): Promise<void> {
     return writeHistory(options, async () => {
       const [activities, synced] = await Promise.all([
-        this.getAllActivities(options),
+        this.getStoredActivities(options),
         this.getSyncedSignatures(options),
       ]);
       let signaturesChanged = false;
@@ -97,7 +117,7 @@ class SparkHistoryState {
         return false;
       });
       await this.#setActivities(
-        recentActivities(activities.concat(newActivities)),
+        recentActivities(activities.concat(newActivities), synced),
         options,
       );
       if (signaturesChanged) {
@@ -125,7 +145,7 @@ class SparkHistoryState {
     const shared = getSparkHistoryOptions(options.network);
     if (shared.address !== options.address) {
       const [rows, signatures] = await Promise.all([
-        this.getAllActivities(shared),
+        this.getStoredActivities(shared),
         this.getSyncedSignatures(shared),
       ]);
       sends.unshift(
@@ -140,7 +160,7 @@ class SparkHistoryState {
     if (!sends.length) return;
 
     return writeHistory(options, async () => {
-      const activities = await this.getAllActivities(options);
+      const activities = await this.getStoredActivities(options);
       const synced = await this.getSyncedSignatures(options);
       let changed = false;
       for (const send of sends) {
@@ -170,7 +190,7 @@ class SparkHistoryState {
         changed = true;
       }
       if (!changed) return;
-      await this.#setActivities(recentActivities(activities), options);
+      await this.#setActivities(recentActivities(activities, synced), options);
       await this.#storage.set(this.#getSyncedId(options), {
         [SYNCED_STORAGE_KEY]: synced,
       });
@@ -188,7 +208,7 @@ class SparkHistoryState {
   ): Promise<void> {
     return writeHistory(options, async () => {
       const [saved, synced] = await Promise.all([
-        this.getAllActivities(options),
+        this.getStoredActivities(options),
         this.getSyncedSignatures(options),
       ]);
       // Rows saved by the send page have no sync signature. Preserve those
@@ -234,6 +254,11 @@ class SparkHistoryState {
         const isSyncRow =
           existing.type === ActivityType.spark_transaction || hash in synced;
         if (!isSyncRow) {
+          if (
+            existing.status === ActivityStatus.pending &&
+            newAct.status === ActivityStatus.success
+          )
+            existing.sparkSeenAt = seenAt;
           existing.status = newAct.status;
           // Older self-sends include receipts and transfers between this
           // wallet's own addresses. Both cost only the net debit.
@@ -251,7 +276,7 @@ class SparkHistoryState {
       });
 
       await this.#setActivities(
-        recentActivities(added.concat(activities)),
+        recentActivities(added.concat(activities), synced),
         options,
       );
       // Kept under its own key: the other writes save only the rows and
@@ -282,7 +307,7 @@ class SparkHistoryState {
   ): Promise<void> {
     if (!activity.transactionHash) return;
     return writeHistory(options, async () => {
-      const activities = await this.getAllActivities(options);
+      const activities = await this.getStoredActivities(options);
       const updated = activities.map(act =>
         act.transactionHash === activity.transactionHash ? activity : act,
       );
@@ -290,9 +315,18 @@ class SparkHistoryState {
     });
   }
 
-  /** Falls back to the shared ActivityState storage, where older versions
-   * kept this list, until the first write here copies it over. */
   async getAllActivities(
+    options: SparkHistoryOptions,
+  ): Promise<SparkActivity[]> {
+    return (await this.getStoredActivities(options)).slice(
+      0,
+      MAX_SPARK_ACTIVITIES,
+    );
+  }
+
+  /** Also include local sends outside the display limit during reconciliation.
+   * Older versions used the shared ActivityState storage. */
+  async getStoredActivities(
     options: SparkHistoryOptions,
   ): Promise<SparkActivity[]> {
     const id = this.getActivityId(options);

@@ -637,6 +637,47 @@ describe('rebuildSparkHistory', () => {
     },
   );
 
+  it('preserves a local payment at confirmation and after the receipt cache turns over', async () => {
+    const many = Array.from({ length: 500 }, (_, i) =>
+      makeCoin(1000, txid(i + 10)),
+    );
+    const send = {
+      ...buildSparkActivity(findEntry(coins, txid(2)), undefined, network),
+      to: 'recipient',
+      value: '5',
+      status: ActivityStatus.pending,
+      timestamp: Date.now() - 5000,
+    };
+    await new SparkHistoryState().addActivities([send], sparkOptions);
+    await rebuildSparkHistory({ coins: many, network });
+    expect(await getRows()).toContainEqual(send);
+    const confirmed = [
+      makeCoin(1000, txid(10), txid(2)),
+      makeCoin(993, txid(2)),
+    ];
+    const check = async () => {
+      const rows = await getRows();
+      expect(rows.length).toBeLessThanOrEqual(500);
+      expect(rows.find(row => row.transactionHash === txid(2))).toMatchObject({
+        to: 'recipient',
+        value: '5',
+        status: ActivityStatus.success,
+      });
+    };
+    const paid = [...confirmed, ...many.slice(1), makeCoin(100, txid(510))];
+    await rebuildSparkHistory({ coins: paid, network });
+    await check();
+    await rebuildSparkHistory({ coins: paid, network });
+    await check();
+
+    const newer = many.map((_, i) => makeCoin(1000, txid(i + 600)));
+    await rebuildSparkHistory({ coins: [...paid, ...newer], network });
+    expect(await getRows()).toHaveLength(500);
+    await rebuildSparkHistory({ coins: confirmed, network });
+    await check();
+    expect(multiGetTransactionByTxid).not.toHaveBeenCalled();
+  });
+
   it('keeps the newest set and coin first when restoring more than 500 receipts', async () => {
     // The worker visits older sets first, newest coin first within each set.
     const older = Array.from({ length: 500 }, (_, i) =>
