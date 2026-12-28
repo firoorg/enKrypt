@@ -9,7 +9,7 @@ import {
   removeDuplicates,
 } from '@/libs/spark-handler/owned-coins';
 import * as bitcoin from 'bitcoinjs-lib';
-import { getSerializedCoin } from '@/libs/spark-handler/getSerializedCoin';
+import { deserializeCoin } from '@/libs/spark-handler/getSerializedCoin';
 import {
   base64ToReversedHex,
   numberToReversedHex,
@@ -202,7 +202,7 @@ async function createSparkSpend({
   let coverSetDataMap = 0;
   let idAndBlockHashesMap = 0;
   let result = 0;
-  let deserializedCoinObj = 0;
+  const spendCoinList: SpendCoin[] = [];
   let coverSetData = 0;
   const diversifier = 1n;
   const isTestNetwork = networkInfo.bech32 === 'tb';
@@ -278,9 +278,8 @@ async function createSparkSpend({
       );
       idAndBlockHashesMap = 0;
     }
-    if (deserializedCoinObj) {
-      Module._free(deserializedCoinObj);
-      deserializedCoinObj = 0;
+    for (const coin of spendCoinList) {
+      Module.ccall('js_freeCSparkMintMeta', null, ['number'], [coin.metadata]);
     }
     if (result && result !== 0) {
       Module.ccall(
@@ -325,8 +324,6 @@ async function createSparkSpend({
     const revalidatedUniqueCoins = Array.from(
       removeDuplicates(new Set(revalidatedCoins)),
     );
-
-    const spendCoinList: SpendCoin[] = [];
 
     const keyObjects = await getIncomingViewKey(Module, spendKeyObj);
 
@@ -389,7 +386,7 @@ async function createSparkSpend({
         fullViewKeyObj,
         incomingViewKeyObj,
         wasmModule: Module,
-        keepMemory: true,
+        keepMetadata: true,
       })
         .then(data => {
           if (!data.isUsed) {
@@ -528,7 +525,6 @@ async function createSparkSpend({
       {} as Record<number, typeof spendCoinList>,
     );
 
-    const deserializedCoinList: Record<string, number[]> = {};
     const setsDataMap: Record<
       string,
       Awaited<ReturnType<typeof db.getSetById>>
@@ -548,9 +544,24 @@ async function createSparkSpend({
     for (const set in groupedBySet) {
       const fullSet = setsDataMap[set];
       if (!fullSet) {
-        console.error(`Set with ID ${set} not found in database`);
-        continue;
+        throw new Error(`Missing Spark cover set ${set}`);
       }
+      const representation = Buffer.from(fullSet.setHash, 'base64');
+      const pointer = Module._malloc(representation.length);
+      if (!pointer) throw new Error('Failed to allocate cover set');
+      try {
+        Module.HEAPU8.set(representation, pointer);
+        coverSetData = Module.ccall(
+          'js_createCoverSetData',
+          'number',
+          ['number', 'number'],
+          [pointer, representation.length],
+        );
+      } finally {
+        Module._free(pointer);
+      }
+      if (!coverSetData) throw new Error('Failed to create cover set');
+
       fullSet.coins.forEach(coin => {
         preparedSetCoins++;
         if (preparedSetCoins % PREPARE_PROGRESS_STEP === 0) {
@@ -561,75 +572,31 @@ async function createSparkSpend({
           });
         }
 
-        const serializedCoin = getSerializedCoin(
-          coin[0] as string,
-        ) as unknown as ArrayLike<number>;
-
-        const serializedCoinPointer = Module._malloc(serializedCoin.length);
-        Module.HEAPU8.set(serializedCoin, serializedCoinPointer);
-
-        const serialContext = getSerializedCoin(
-          coin[2] as string,
-        ) as unknown as ArrayLike<number>;
-
-        const serialContextPointer = Module._malloc(serialContext.length);
-        Module.HEAPU8.set(serialContext, serialContextPointer);
-
-        deserializedCoinObj = Module.ccall(
-          'js_deserializeCoin',
-          'number',
-          ['number', 'number', 'number', 'number'],
-          [
-            serializedCoinPointer,
-            serializedCoin.length,
-            serialContextPointer,
-            serialContext.length,
-          ],
-        );
-
-        if (!deserializedCoinList[set]) {
-          deserializedCoinList[set] = [];
+        // Both native containers copy their entries. Release each source
+        // immediately instead of keeping a second copy of the entire set.
+        const handle = deserializeCoin(Module, coin);
+        try {
+          const added = Module.ccall(
+            'js_addCoinToCoverSetData',
+            'number',
+            ['number', 'number'],
+            [coverSetData, handle],
+          );
+          if (!added) throw new Error('Failed to add coin to cover set');
+        } finally {
+          Module.ccall('js_freeCoin', null, ['number'], [handle]);
         }
-        deserializedCoinList[set].push(deserializedCoinObj);
-      });
-    }
-
-    for (const setId in groupedBySet) {
-      const fullSet = setsDataMap[setId];
-      if (!fullSet) {
-        console.error(`Set with ID ${setId} not found in database`);
-        continue;
-      }
-
-      const coverSetRepresentation = Buffer.from(fullSet.setHash, 'base64');
-      const coverSetRepresentationPointer = Module._malloc(
-        coverSetRepresentation.length,
-      );
-      Module.HEAPU8.set(coverSetRepresentation, coverSetRepresentationPointer);
-
-      coverSetData = Module.ccall(
-        'js_createCoverSetData',
-        'number',
-        ['number', 'number'],
-        [coverSetRepresentationPointer, coverSetRepresentation.length],
-      );
-
-      deserializedCoinList[setId].forEach(deserializedCoin => {
-        Module.ccall(
-          'js_addCoinToCoverSetData',
-          null,
-          ['number', 'number'],
-          [coverSetData, deserializedCoin],
-        );
       });
 
-      // Add cover set data to map (with group ID 1)
-      Module.ccall(
+      const added = Module.ccall(
         'js_addCoverSetDataForCreateSparkSpendTransaction',
-        null,
+        'number',
         ['number', 'number', 'number'],
-        [coverSetDataMap, BigInt(setId), coverSetData],
+        [coverSetDataMap, BigInt(set), coverSetData],
       );
+      if (!added) throw new Error('Failed to add Spark cover set');
+      Module.ccall('js_freeCoverSetData', null, ['number'], [coverSetData]);
+      coverSetData = 0;
     }
 
     idAndBlockHashesMap = Module.ccall(
