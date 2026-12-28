@@ -125,11 +125,10 @@ const isMaxSelected = ref<boolean>(false);
 const isValidAddress = ref<boolean>(false);
 
 watch(addressTo, async newAddress => {
-  if (!newAddress) {
-    isValidAddress.value = false;
-    return;
-  }
+  isValidAddress.value = false;
+  if (!newAddress) return;
   const sparkValid = await isSparkAddress(newAddress);
+  if (addressTo.value !== newAddress) return;
   isValidAddress.value =
     sparkValid || isAddress(newAddress, props.network.networkInfo);
 });

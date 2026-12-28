@@ -14,7 +14,7 @@ import { getRandomItem } from '@/providers/bitcoin/libs/firo-wallet/utils';
 
 const networkInfo = {
   messagePrefix: '\x18Zcoin Signed Message:\n',
-  bech32: 'bc',
+  bech32: '', // Firo transparent addresses use Base58Check.
   bip32: {
     public: 0x0488b21e,
     private: 0x0488ade4,

@@ -41,7 +41,7 @@ export const FIRO_BASE_PATH = "m/44'/136'/0'/0";
 const NETWORK = {
   name: NetworkNames.Firo,
   messagePrefix: '\x18Zcoin Signed Message:\n',
-  bech32: 'bc',
+  bech32: '', // Firo transparent addresses use Base58Check.
   bip32: {
     public: 0x0488b21e,
     private: 0x0488ade4,
