@@ -11,6 +11,9 @@ vi.mock('@/libs/utils/spark-history-state', () => ({
     getAllActivities = getAllActivities;
   },
 }));
+vi.mock('@/libs/utils/updateAndSync/activateSparkWallet', () => ({
+  activateSparkWallet: async () => 'wallet-a',
+}));
 
 import { useMergeSparkHistory } from '../merge-spark-history';
 import { getSparkHistoryOptions } from '@/libs/utils/spark-history';
@@ -40,7 +43,9 @@ describe('useMergeSparkHistory', () => {
     const version = ref(0);
     const replaceActivity = vi.fn();
     const activitySources = new Map(
-      privateSource ? [['tx', getSparkHistoryOptions(NetworkNames.Firo)]] : [],
+      privateSource
+        ? [['tx', getSparkHistoryOptions(NetworkNames.Firo, 'wallet-a')]]
+        : [],
     );
     const { isSparkActivity } = useMergeSparkHistory({
       networkName: () => NetworkNames.Firo,
@@ -89,7 +94,7 @@ describe('useMergeSparkHistory', () => {
     await settle();
     expect(replaceActivity).toHaveBeenCalledWith(0, corrected);
     expect(activitySources.get('tx')).toEqual(
-      getSparkHistoryOptions(NetworkNames.Firo),
+      getSparkHistoryOptions(NetworkNames.Firo, 'wallet-a'),
     );
   });
 

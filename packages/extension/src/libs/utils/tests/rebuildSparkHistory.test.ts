@@ -73,7 +73,10 @@ const network = {
   currencyName: 'FIRO',
 } as unknown as BaseNetwork;
 const SPARK_ADDRESS = 'sm1myaddress';
-const sparkOptions = getSparkHistoryOptions('Firo');
+vi.mock('../updateAndSync/activateSparkWallet', () => ({
+  activateSparkWallet: async () => 'wallet-a',
+}));
+const sparkOptions = getSparkHistoryOptions('Firo', 'wallet-a');
 
 const txid = (n: number) => n.toString(16).padStart(64, '0');
 // The server sends tx ids as base64 of the reversed bytes.

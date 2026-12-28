@@ -3,6 +3,7 @@ import { ActivityOptions } from '@/libs/activity-state/types';
 import { createAsyncLock } from '@/libs/utils/async-mutex';
 import { Activity, ActivityType } from '@/types/activity';
 import { InternalStorageNamespace } from '@/types/provider';
+import { getSparkHistoryOptions } from './spark-history';
 
 const STORAGE_KEY = 'activity';
 const SYNCED_STORAGE_KEY = 'synced';
@@ -70,10 +71,27 @@ class SparkHistoryState {
     const id = this.getActivityId({ ...options, address });
     const legacy: Record<string, Activity[]> | null =
       await this.#legacyStorage.get(id);
-    const sends = legacy?.[STORAGE_KEY]?.filter(
+    const sends = (legacy?.[STORAGE_KEY] ?? []).filter(
       a => a.type === ActivityType.transaction,
     );
-    if (!sends?.length) return;
+    // Intermediate releases used one shared key without a wallet ID.
+    // A send's source address proves which current account it belongs to.
+    const shared = getSparkHistoryOptions(options.network);
+    if (shared.address !== options.address) {
+      const [rows, signatures] = await Promise.all([
+        this.getAllActivities(shared),
+        this.getSyncedSignatures(shared),
+      ]);
+      sends.unshift(
+        ...rows.filter(
+          a =>
+            a.type === ActivityType.transaction &&
+            a.from === address &&
+            !(a.transactionHash in signatures),
+        ),
+      );
+    }
+    if (!sends.length) return;
 
     return sparkHistoryWriteLock.run(async () => {
       const activities = await this.getAllActivities(options);

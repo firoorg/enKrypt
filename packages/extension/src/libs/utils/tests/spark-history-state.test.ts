@@ -221,6 +221,31 @@ describe('SparkHistoryState', () => {
     expect(namespaceKeys('ActivityState')).toEqual([oldId]);
   });
 
+  it('isolates wallets and imports only matching private account sends', async () => {
+    const state = new SparkHistoryState();
+    const first = getSparkHistoryOptions('Firo', 'wallet-a');
+    const second = getSparkHistoryOptions('Firo', 'wallet-b');
+    await state.addActivities(
+      [
+        { ...makeActivity('old-0', 1000), from: 'spark-a0' },
+        { ...makeActivity('old-2', 2000), from: 'spark-a2' },
+      ],
+      sparkOptions,
+    );
+    await state.importLegacySends('spark-b0', second);
+    expect(await state.getAllActivities(second)).toEqual([]);
+
+    await state.importLegacySends('spark-a2', first);
+    expect(hashes(await state.getAllActivities(first))).toEqual(['old-2']);
+    await state.importLegacySends('spark-a0', first);
+    expect(hashes(await state.getAllActivities(first))).toEqual([
+      'old-2',
+      'old-0',
+    ]);
+    await state.addActivities([makeActivity('new')], second);
+    expect(hashes(await state.getAllActivities(second))).toEqual(['new']);
+  });
+
   describe('upsertSyncedActivities', () => {
     const synced = (hash: string, value: string, timestamp = 1000) =>
       ({

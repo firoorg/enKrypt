@@ -3,7 +3,7 @@ import { NetworkNames } from '@enkryptcom/types';
 import { Activity, ActivityType } from '@/types/activity';
 import { ActivityOptions } from '@/libs/activity-state/types';
 import {
-  getSparkHistoryOptions,
+  getActiveSparkHistoryOptions,
   isSparkHistoryOptions,
 } from '@/libs/utils/spark-history';
 import SparkHistoryState from '@/libs/utils/spark-history-state';
@@ -56,7 +56,10 @@ export const useMergeSparkHistory = ({
       isSparkMergeSkipped = true;
       return;
     }
-    const sparkOptions = getSparkHistoryOptions(networkName());
+    const sparkOptions = await getActiveSparkHistoryOptions(
+      networkName(),
+    ).catch(() => null);
+    if (!sparkOptions) return;
     const sparkActivities =
       await sparkHistoryState.getAllActivities(sparkOptions);
     if (pendingActivityLoads > 0) {

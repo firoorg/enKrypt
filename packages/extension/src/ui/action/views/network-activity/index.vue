@@ -103,7 +103,7 @@ import {
 import NetworkActivityLoading from './components/network-activity-loading.vue';
 import { NetworkNames } from '@enkryptcom/types';
 import {
-  getSparkHistoryOptions,
+  getActiveSparkHistoryOptions,
   isSparkHistoryOptions,
 } from '@/libs/utils/spark-history';
 import { ActivityOptions } from '@/libs/activity-state/types';
@@ -358,7 +358,11 @@ const withFiroWalletHistory = async (all: Activity[]): Promise<Activity[]> => {
   const otherAddresses = (props.accountInfo.activeAccounts ?? [])
     .map(account => props.network.displayAddress(account.address))
     .filter(address => address !== activityAddress.value);
-  const sparkOptions = getSparkHistoryOptions(props.network.name);
+  const sparkOptions = await getActiveSparkHistoryOptions(
+    props.network.name,
+  ).catch(() => null);
+  if (!sparkOptions)
+    return all.filter(a => a.type !== ActivityType.spark_transaction);
   const sparkAddress = props.accountInfo.sparkAccount?.defaultAddress;
   if (sparkAddress) {
     await sparkHistoryState.importLegacySends(sparkAddress, sparkOptions);
@@ -387,12 +391,13 @@ const withFiroWalletHistory = async (all: Activity[]): Promise<Activity[]> => {
   const selected = all.filter(
     act =>
       act.type !== ActivityType.spark_transaction ||
-      !rebuilt.has(act.transactionHash),
+      (act.from === sparkAddress && !rebuilt.has(act.transactionHash)),
   );
   const seen = new Set(selected.map(act => act.transactionHash));
   const extra: Activity[] = [];
   sources.forEach((source, idx) => {
     for (const act of lists[idx] ?? []) {
+      if (idx > 0 && act.type === ActivityType.spark_transaction) continue;
       // Failed sends have no hash; keep each of them.
       if (act.transactionHash && seen.has(act.transactionHash)) continue;
       seen.add(act.transactionHash);

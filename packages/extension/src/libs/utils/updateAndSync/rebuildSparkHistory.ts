@@ -1,10 +1,11 @@
 import BigNumber from 'bignumber.js';
 import { createAsyncLock } from '@/libs/utils/async-mutex';
+import type { ActivityOptions } from '@/libs/activity-state/types';
 import { FullTransactionModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { firoElectrum } from '@/providers/bitcoin/libs/electrum-client/electrum-client';
 import { base64ToReversedHex } from '@/libs/spark-handler/utils';
 import SparkHistoryState from '@/libs/utils/spark-history-state';
-import { getSparkHistoryOptions } from '@/libs/utils/spark-history';
+import { getActiveSparkHistoryOptions } from '@/libs/utils/spark-history';
 import { SyncedSparkCoin } from '@/libs/utils/updateAndSync/markCoinsAsUsed';
 import { Activity, ActivityStatus, ActivityType } from '@/types/activity';
 import { BaseNetwork } from '@/types/base-network';
@@ -182,16 +183,18 @@ const fetchTxs = async (
   }
 };
 
-const runRebuild = async ({
-  coins,
-  network,
-  sparkAddress,
-  fetchDetails = false,
-}: RebuildSparkHistoryOptions): Promise<boolean> => {
+const runRebuild = async (
+  {
+    coins,
+    network,
+    sparkAddress,
+    fetchDetails = false,
+  }: RebuildSparkHistoryOptions,
+  options: ActivityOptions,
+): Promise<boolean> => {
   const entries = classifySparkHistory(coins);
   if (!entries.length) return true;
 
-  const options = getSparkHistoryOptions(network.name);
   const [saved, signatures] = await Promise.all([
     sparkHistoryState.getAllActivities(options),
     sparkHistoryState.getSyncedSignatures(options),
@@ -239,5 +242,10 @@ const runRebuild = async ({
   return rows.length === changed.length;
 };
 
-export const rebuildSparkHistory = (options: RebuildSparkHistoryOptions) =>
-  rebuildLock.run(() => runRebuild(options));
+export const rebuildSparkHistory = async (
+  options: RebuildSparkHistoryOptions,
+) => {
+  // Pin the destination before waiting for an earlier rebuild to finish.
+  const history = await getActiveSparkHistoryOptions(options.network.name);
+  return rebuildLock.run(() => runRebuild(options, history));
+};

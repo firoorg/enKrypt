@@ -137,7 +137,7 @@ import FiroAPI from '@/providers/bitcoin/libs/api-firo';
 import { isFiroSecretsRequiredError } from '@/providers/bitcoin/libs/firo-wallet/errors';
 import { hasSparkSpendKey } from '@/providers/bitcoin/libs/firo-wallet/spark-key';
 import SparkUnlockDialog from './components/spark-unlock-dialog.vue';
-import { getSparkHistoryOptions } from '@/libs/utils/spark-history';
+import { getActiveSparkHistoryOptions } from '@/libs/utils/spark-history';
 
 const emits = defineEmits<{
   (e: 'update:spark-state-changed', network: BaseNetwork): void;
@@ -365,6 +365,7 @@ const sendAction = async () => {
     };
 
     const activityState = new SparkHistoryState();
+    const sparkOptions = await getActiveSparkHistoryOptions(network.value.name);
 
     const api = (await network.value.api()) as unknown as FiroAPI;
 
@@ -402,10 +403,7 @@ const sendAction = async () => {
             error: error.message,
           });
           txActivity.status = ActivityStatus.failed;
-          activityState.addActivities(
-            [txActivity],
-            getSparkHistoryOptions(network.value.name),
-          );
+          activityState.addActivities([txActivity], sparkOptions);
 
           isProcessing.value = false;
           errorMsg.value = getErrorMessage(error);
@@ -438,7 +436,7 @@ const sendAction = async () => {
               ...{ transactionHash: txid },
             },
           ],
-          getSparkHistoryOptions(network.value.name),
+          sparkOptions,
         )
         .catch(error => {
           console.error('Failed to save Spark send to history', error);
