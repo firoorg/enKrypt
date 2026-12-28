@@ -36,22 +36,23 @@ describe('useMergeSparkHistory', () => {
     getAllActivities.mockReset();
   });
 
-  const setup = () => {
+  const setup = (shown = shownRow, privateSource = true) => {
     const version = ref(0);
     const replaceActivity = vi.fn();
+    const activitySources = new Map(
+      privateSource ? [['tx', getSparkHistoryOptions(NetworkNames.Firo)]] : [],
+    );
     useMergeSparkHistory({
       networkName: () => NetworkNames.Firo,
       hasSelectedAccount: () => true,
       sparkHistoryVersion: () => version.value,
-      getShownActivities: () => [shownRow],
+      getShownActivities: () => [shown],
       replaceActivity,
       addActivities: vi.fn(),
-      activitySources: new Map([
-        ['tx', getSparkHistoryOptions(NetworkNames.Firo)],
-      ]),
+      activitySources,
       checkActivity: vi.fn(),
     });
-    return { version, replaceActivity };
+    return { version, replaceActivity, activitySources };
   };
 
   it('updates a shown row whose amount was fixed', async () => {
@@ -67,6 +68,32 @@ describe('useMergeSparkHistory', () => {
       0,
       expect.objectContaining({ type: 'transaction', value: '2' }),
     );
+  });
+
+  it('replaces an account placeholder and records its private source', async () => {
+    const { version, replaceActivity, activitySources } = setup(
+      shownRow,
+      false,
+    );
+    const corrected = { ...shownRow, type: 'transaction', isIncoming: true };
+    getAllActivities.mockResolvedValue([corrected]);
+    version.value++;
+    await settle();
+    expect(replaceActivity).toHaveBeenCalledWith(0, corrected);
+    expect(activitySources.get('tx')).toEqual(
+      getSparkHistoryOptions(NetworkNames.Firo),
+    );
+  });
+
+  it('keeps a real public transaction for the selected account', async () => {
+    const { version, replaceActivity } = setup(
+      { ...shownRow, type: 'transaction' } as Activity,
+      false,
+    );
+    getAllActivities.mockResolvedValue([{ ...shownRow, value: '2' }]);
+    version.value++;
+    await settle();
+    expect(replaceActivity).not.toHaveBeenCalled();
   });
 
   it('leaves a shown row alone when nothing changed', async () => {

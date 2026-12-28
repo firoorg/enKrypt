@@ -350,7 +350,19 @@ const withFiroWalletHistory = async (all: Activity[]): Promise<Activity[]> => {
       props.network.getAllActivity(address).catch(() => [] as Activity[]),
     ),
   ]);
-  const seen = new Set(all.map(act => act.transactionHash));
+  // Legacy sync put placeholders under the selected public address. Only a
+  // real account transaction should take precedence over a rebuilt row.
+  const rebuilt = new Set(
+    lists[0]
+      ?.filter(act => act.type === ActivityType.transaction)
+      .map(act => act.transactionHash),
+  );
+  const selected = all.filter(
+    act =>
+      act.type !== ActivityType.spark_transaction ||
+      !rebuilt.has(act.transactionHash),
+  );
+  const seen = new Set(selected.map(act => act.transactionHash));
   const extra: Activity[] = [];
   sources.forEach((source, idx) => {
     for (const act of lists[idx] ?? []) {
@@ -361,7 +373,7 @@ const withFiroWalletHistory = async (all: Activity[]): Promise<Activity[]> => {
       extra.push(act);
     }
   });
-  return [...all, ...extra].sort((a, b) => b.timestamp - a.timestamp);
+  return [...selected, ...extra].sort((a, b) => b.timestamp - a.timestamp);
 };
 
 const { isTooOldForSparkStatusCheck, startActivityLoad, finishActivityLoad } =

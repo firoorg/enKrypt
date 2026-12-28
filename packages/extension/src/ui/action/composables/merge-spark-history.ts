@@ -85,10 +85,11 @@ export const useMergeSparkHistory = ({
         added.push(act);
         continue;
       }
-      // Only rows that came from the private list; an account's own entry
-      // for the same hash keeps its own status.
       const source = activitySources.get(act.transactionHash);
       const shown = shownActivities[shownIndex];
+      const replacesPlaceholder =
+        shown?.type === ActivityType.spark_transaction &&
+        act.type === ActivityType.transaction;
       // A sync can also fix a row's amount or direction, not just its status.
       const isChanged =
         !!shown &&
@@ -97,7 +98,11 @@ export const useMergeSparkHistory = ({
           shown.type !== act.type ||
           shown.isIncoming !== act.isIncoming ||
           shown.to !== act.to);
-      if (source && isSparkHistoryOptions(source) && isChanged) {
+      if (
+        replacesPlaceholder ||
+        (source && isSparkHistoryOptions(source) && isChanged)
+      ) {
+        activitySources.set(act.transactionHash, sparkOptions);
         replaceActivity(shownIndex, act);
       }
     }
