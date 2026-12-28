@@ -1,17 +1,6 @@
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 import { BaseFiroWallet } from '@/providers/bitcoin/libs/firo-wallet/base-firo-wallet';
 
-type SetsUpdateResult = {
-  tags: string[];
-};
-
-export type TagsSyncOptions = {
-  intervalMs?: number;
-  onUpdate?: (results: SetsUpdateResult) => void;
-  onError?: (error: unknown) => void;
-  onComplete?: () => void;
-};
-
 const wallet = new BaseFiroWallet();
 const db = new IndexedDBHelper();
 
@@ -31,7 +20,7 @@ const fetchTagPairs = async (offset: number) => {
   return tagsandtxids;
 };
 
-export const syncTagsOnce = async (): Promise<SetsUpdateResult> => {
+export const syncTagsOnce = async (): Promise<void> => {
   const local = await db.readData<{
     tags: string[];
     txHashes: [string, string][];
@@ -50,7 +39,7 @@ export const syncTagsOnce = async (): Promise<SetsUpdateResult> => {
       local.tags?.length === cached.length &&
       local.tags.every((tag, i) => tag === cached[i]?.[0])
     ) {
-      return { tags: [] };
+      return;
     }
     txHashes = cached.concat(pairs.slice(1));
   } else if (offset) {
@@ -59,60 +48,4 @@ export const syncTagsOnce = async (): Promise<SetsUpdateResult> => {
 
   const tags = txHashes.map(([tag]) => tag);
   await db.saveData(DB_DATA_KEYS.usedCoinsTags, { tags, txHashes });
-  return { tags };
-};
-
-export const startTagSetSync = (options?: TagsSyncOptions) => {
-  const intervalMs = options?.intervalMs ?? 60_000;
-  let stopped = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let isRunning = false;
-  let hasCompletedOnce = false;
-
-  const fireCompleteOnce = () => {
-    if (!hasCompletedOnce) {
-      hasCompletedOnce = true;
-      options?.onComplete?.();
-    }
-  };
-
-  const scheduleNext = () => {
-    if (stopped) return;
-    timer = setTimeout(run, intervalMs);
-  };
-
-  const run = async () => {
-    if (isRunning) {
-      scheduleNext();
-      return;
-    }
-
-    isRunning = true;
-    try {
-      const updates = await syncTagsOnce();
-
-      if (updates?.tags?.length) {
-        options?.onUpdate?.(updates);
-      }
-
-      fireCompleteOnce();
-    } catch (error) {
-      options?.onError?.(error);
-
-      fireCompleteOnce();
-    } finally {
-      isRunning = false;
-      scheduleNext();
-    }
-  };
-
-  run();
-
-  return () => {
-    stopped = true;
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
-  };
 };
