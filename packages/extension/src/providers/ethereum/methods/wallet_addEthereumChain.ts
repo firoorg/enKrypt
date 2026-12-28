@@ -171,10 +171,9 @@ const setExistingCustomNetwork = async (
               provider: ProviderName.ethereum,
               tabId,
             });
-            await domainState
-              .setSelectedNetwork(existingNetwork!.name)
-              .then(() => res(null, null));
+            await domainState.setSelectedNetwork(existingNetwork!.name);
           }
+          res(null, null);
           return true;
         });
       })
