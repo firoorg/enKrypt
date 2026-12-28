@@ -120,7 +120,11 @@ import SparkHistoryState from '@/libs/utils/spark-history-state';
 import CustomScrollbar from '@action/components/custom-scrollbar/index.vue';
 import { BitcoinNetwork } from '@/providers/bitcoin/types/bitcoin-network';
 import { trackSendEvents } from '@/libs/metrics';
-import { FiroBroadcastPendingError } from '@/providers/bitcoin/libs/firo-broadcast-errors';
+import { Transaction } from 'bitcoinjs-lib-firo';
+import {
+  FiroBroadcastPendingError,
+  FiroBroadcastRejectedError,
+} from '@/providers/bitcoin/libs/firo-broadcast-errors';
 import { SendEventType } from '@/libs/metrics/types';
 import { VerifyTransactionParams } from '@/providers/bitcoin/ui/types';
 import {
@@ -130,7 +134,7 @@ import {
   PreparedSparkSpend,
   SparkSpendProgress,
 } from '@/libs/spark-handler';
-import { markCoinsAsPendingSpent } from '@/libs/utils/updateAndSync/markCoinsAsPendingSpent';
+import { reserveSparkSpend } from '@/libs/utils/updateAndSync/markCoinsAsPendingSpent';
 import { fromBase } from '@enkryptcom/utils';
 import BigNumber from 'bignumber.js';
 import { BaseNetwork } from '@/types/base-network';
@@ -284,7 +288,10 @@ const startBuild = async () => {
         txData.toAddress,
         fromBase(txData.toToken.amount, txData.toToken.decimals).toString(),
         {
-          sender: { address: txData.fromAddress, diversifier: txData.diversifier },
+          sender: {
+            address: txData.fromAddress,
+            diversifier: txData.diversifier,
+          },
           isMax: txData.isMax,
           onProgress: onBuildProgress,
           signal: buildAbort.signal,
@@ -371,9 +378,15 @@ const sendAction = async () => {
     await sparkSendLock.run(async () => {
       if (!(await isCurrentSparkSpend(built))) {
         builtTx.value = null;
-        throw new Error('Wallet changed. Go back and prepare the payment again.');
+        throw new Error(
+          'Wallet changed. Go back and prepare the payment again.',
+        );
       }
-      const { hex: rawTx, selectedTags } = built;
+      const { hex: rawTx } = built;
+      const release = await reserveSparkSpend(
+        built,
+        Transaction.fromHex(rawTx).getId(),
+      );
 
       let txid: string;
       try {
@@ -384,6 +397,8 @@ const sendAction = async () => {
           errorMsg.value = error.message;
           txid = error.txid;
         } else {
+          // Keep reservations on lost replies, even if this page closes.
+          if (error instanceof FiroBroadcastRejectedError) await release();
           trackSendEvents(SendEventType.SendFailed, {
             network: network.value.name,
             error: error.message,
@@ -395,14 +410,6 @@ const sendAction = async () => {
           errorMsg.value = getErrorMessage(error);
           return;
         }
-      }
-
-      // A lost reply may still have spent the coins. Keep their tags reserved
-      // until sync confirms the transaction or the pending reservation expires.
-      try {
-        await markCoinsAsPendingSpent(selectedTags, txid);
-      } catch (error) {
-        console.error('Failed to mark Spark coins as pending spent', error);
       }
 
       try {

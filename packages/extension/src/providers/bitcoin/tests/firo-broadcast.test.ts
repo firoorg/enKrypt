@@ -3,7 +3,10 @@ import { Transaction } from 'bitcoinjs-lib-firo';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import API from '../libs/api-firo';
 import FiroElectrum from '../libs/electrum-client/electrum-client';
-import { FiroBroadcastPendingError } from '../libs/firo-broadcast-errors';
+import {
+  FiroBroadcastPendingError,
+  FiroBroadcastRejectedError,
+} from '../libs/firo-broadcast-errors';
 
 vi.mock('../types/bitcoin-network', () => ({ getAddress: vi.fn() }));
 vi.mock('../libs/firo-wallet/base-firo-wallet', () => ({
@@ -99,6 +102,8 @@ describe('Firo broadcast acknowledgement', () => {
   it('still reports a definite rejection', async () => {
     insight(400, 'txn-mempool-conflict');
     vi.spyOn(electrum, 'broadcast').mockRejectedValue('txn-mempool-conflict');
-    await expect(api.broadcastTx(raw)).rejects.toThrow(/rejected/);
+    await expect(api.broadcastTx(raw)).rejects.toBeInstanceOf(
+      FiroBroadcastRejectedError,
+    );
   });
 });

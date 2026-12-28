@@ -10,6 +10,7 @@ import { Transaction as FTransaction } from 'bitcoinjs-lib-firo';
 import { validateFiroInputs } from './validate-firo-inputs';
 import {
   FiroBroadcastPendingError,
+  FiroBroadcastRejectedError,
   FiroElectrumUnavailableError,
   isAlreadyBroadcastError,
 } from './firo-broadcast-errors';
@@ -200,7 +201,7 @@ class API implements ProviderAPIInterface {
         (typeof error === 'string' ||
           error instanceof FiroElectrumUnavailableError)
       ) {
-        throw new Error('Firo transaction rejected');
+        throw new FiroBroadcastRejectedError('Firo transaction rejected');
       }
     }
 

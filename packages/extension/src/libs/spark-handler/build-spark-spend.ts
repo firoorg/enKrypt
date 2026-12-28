@@ -320,7 +320,7 @@ async function createSparkSpend({
 
     const usedMyCoinsTagsSet = intersectSets(coinsTagsSet, myCoinsTagsSet);
     const revalidatedCoins = ownedCoins.filter(ownedCoin => {
-      return !usedMyCoinsTagsSet.has(ownedCoin.tag);
+      return !ownedCoin.isUsed && !usedMyCoinsTagsSet.has(ownedCoin.tag);
     });
 
     const revalidatedUniqueCoins = Array.from(

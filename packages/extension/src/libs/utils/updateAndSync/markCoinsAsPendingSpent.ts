@@ -1,3 +1,5 @@
+import type { PreparedSparkSpend } from '@/libs/spark-handler';
+import type { MyCoinModel } from '@/providers/bitcoin/libs/electrum-client/abstract-electrum';
 import { DB_DATA_KEYS, IndexedDBHelper } from '@action/db/indexedDB';
 
 export type PendingSpentCoinTag = {
@@ -30,18 +32,58 @@ export const reconcilePendingSpentTags = (spent: Set<string>) =>
     entries => activeTags(entries).filter(entry => !spent.has(entry.tag)),
   );
 
-export const markCoinsAsPendingSpent = async (
-  tags: string[],
+// Other action tabs have their own send lock. Reserve before dispatch and
+// recheck the confirmed rows in case sync already retired a reservation.
+export const reserveSparkSpend = async (
+  {
+    selectedTags,
+    walletId,
+  }: Pick<PreparedSparkSpend, 'selectedTags' | 'walletId'>,
   txid: string,
-): Promise<void> => {
-  if (!tags.length) return;
-
+) => {
+  const tags = new Set(selectedTags);
   const timestamp = Date.now();
-  await db.updateData<PendingSpentCoinTag[]>(
+  await db.updateData<
+    PendingSpentCoinTag[],
+    [
+      string | undefined,
+      MyCoinModel[] | undefined,
+      { tags: string[] } | undefined,
+    ]
+  >(
     DB_DATA_KEYS.pendingSpentCoinsTags,
-    entries => [
-      ...activeTags(entries),
-      ...tags.map(tag => ({ tag, txid, timestamp })),
-    ],
+    (entries, currentWallet, coins, spent) => {
+      const pending = activeTags(entries);
+      const available = new Set(
+        coins?.filter(coin => !coin.isUsed).map(coin => coin.tag),
+      );
+      if (
+        currentWallet !== walletId ||
+        !tags.size ||
+        tags.size !== selectedTags.length ||
+        selectedTags.some(tag => !available.has(tag)) ||
+        spent?.tags.some(tag => tags.has(tag)) ||
+        pending.some(entry => tags.has(entry.tag))
+      ) {
+        throw new Error(
+          'Spark inputs changed. Go back and prepare the payment again.',
+        );
+      }
+      return [
+        ...pending,
+        ...selectedTags.map(tag => ({ tag, txid, timestamp })),
+      ];
+    },
+    [DB_DATA_KEYS.walletId, DB_DATA_KEYS.myCoins, DB_DATA_KEYS.usedCoinsTags],
   );
+
+  // A delayed rejection must not release a newer reservation.
+  return () =>
+    db.updateData<PendingSpentCoinTag[]>(
+      DB_DATA_KEYS.pendingSpentCoinsTags,
+      (entries = []) =>
+        entries.filter(
+          entry => entry.txid !== txid || entry.timestamp !== timestamp,
+        ),
+    );
 };

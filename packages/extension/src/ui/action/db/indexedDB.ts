@@ -164,9 +164,10 @@ export class IndexedDBHelper {
   }
 
   // Run the read and write in one transaction, even across extension contexts.
-  async updateData<T>(
+  async updateData<T, Related extends unknown[] = []>(
     key: string,
-    update: (value: T | undefined) => T,
+    update: (value: T | undefined, ...related: Related) => T,
+    readKeys: string[] = [],
   ): Promise<void> {
     if (!this.db) await this.waitInit();
     return new Promise((resolve, reject) => {
@@ -175,10 +176,13 @@ export class IndexedDBHelper {
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
 
+      // IndexedDB delivers these reads in order, within the same transaction.
+      const related = readKeys.map(name => store.get(name));
       const request = store.get(key);
       request.onsuccess = () => {
         try {
-          store.put(update(request.result), key);
+          const values = related.map(read => read.result) as Related;
+          store.put(update(request.result, ...values), key);
         } catch (error) {
           tx.abort();
           reject(error);

@@ -22,6 +22,8 @@ export const isAlreadyBroadcastError = (error: unknown): boolean =>
 
 export class FiroElectrumUnavailableError extends Error {}
 
+export class FiroBroadcastRejectedError extends Error {}
+
 export class FiroBroadcastPendingError extends Error {
   constructor(readonly txid: string) {
     super('Could not confirm broadcast. Check activity before sending again.');
